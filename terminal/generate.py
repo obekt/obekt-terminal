@@ -202,7 +202,16 @@ def _live_risk():
     p = _live_params()
     exits = (_load_json(os.path.join(BASE, "news_state.json"), {}) or {}).get("exits") or {}
     cd_s = float(p.get("COOLDOWN_MIN") or 45) * 60
-    locked = {k: v for k, v in exits.items() if time.time() - float(v) < cd_s}
+    locked = {}
+    for k, v in exits.items():
+        # engine writes {"ts": <epoch>, "sl": bool} (new) or a plain epoch (old)
+        ts = v.get("ts") if isinstance(v, dict) else v
+        try:
+            ts = float(ts)
+        except (TypeError, ValueError):
+            continue
+        if time.time() - ts < cd_s:
+            locked[k] = ts
     return {"loss_min": None, "win_min": None, "exits": {},
             "cooldown_min": p.get("COOLDOWN_MIN"),
             "reentry_locked": sorted(locked.keys()),
