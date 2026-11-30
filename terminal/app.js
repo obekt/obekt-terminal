@@ -222,12 +222,12 @@
       cell("CYCLES RUN", (f.cycles || 0).toLocaleString(), (f.jev_calls || 0) + " model calls · ~5m each", "") +
       cell("UPTIME", f.uptime_h ? Math.floor(f.uptime_h / 24) + "D " + Math.round(f.uptime_h % 24) + "H" : "—", "since " + (f.first_ts || "").slice(5, 10), "w") +
       cell("MODEL COST", "$" + fmt(f.usd_today, 4), "today · avg " + (f.avg_input_tok || "?") + " tok/call", "g") +
-      // Lifetime honesty: the hero cells above describe ONLY the 1-day-old stocks
-      // book. The signed chain carries the full account history — peak → now,
-      // including the retired books' losses — so the deck never implies a flat
-      // all-time record. Numbers verified from chain.jsonl (seq 5 peak 2026-11-14,
-      // latest 2026-11-20); retired losses from the frozen OKX/SPOT ledgers.
-      '<div class="hero-lifetime">LIFETIME ACCOUNT (SIGNED CHAIN): $' + fmt((D.lifetime || {}).peak || 146.80) + ' peak ' + esc((D.lifetime || {}).peak_date || "11-14") + ' → $' + fmt((D.lifetime || {}).now || 123.53) + ' now (' + (((D.lifetime || {}).drawdown_pct) ?? -15.9) + '%) · this stocks book was funded 11-19 from the retired OKX book · retired losses: OKX −$26.68, SPOT −€21.03 (RETIRED BOOKS section below) · full signed history → <a href="/verify">/verify</a></div>';
+      // Lifetime honesty: the hero cells above describe ONLY the stocks book.
+      // The signed chain carries the full account history — peak → latest daily
+      // anchor, including the retired books' losses — so the deck never implies
+      // a flat all-time record. Label the signed-chain endpoint with its anchor
+      // date so it doesn't look like a stale contradiction next to live equity.
+      '<div class="hero-lifetime">LIFETIME ACCOUNT (SIGNED CHAIN): $' + fmt((D.lifetime || {}).peak || 146.80) + ' peak ' + esc((D.lifetime || {}).peak_date || "11-14") + ' → $' + fmt((D.lifetime || {}).now || 123.53) + ' (daily anchor ' + esc((D.lifetime || {}).now_date || "00:00Z") + ', ' + (((D.lifetime || {}).drawdown_pct) ?? -15.9) + '%) · this stocks book was funded 11-19 from the retired OKX book · retired losses: OKX −$26.68, SPOT −€21.03 (RETIRED BOOKS section below) · full signed history → <a href="/verify">/verify</a></div>';
   }
 
   /* ---------- desk note ---------- */
@@ -433,10 +433,10 @@
     if (isNews) {
       const lr = D.live_risk || {};
       const locked = lr.reentry_locked || [];
-      out.push(gateRow("RE-ENTRY COOLDOWN " + fmt(lr.cooldown_min || P.COOLDOWN_MIN, 0) + "M PER SYMBOL", true,
+      out.push(gateRow("RE-ENTRY COOLDOWN " + fmt(lr.cooldown_min || P.COOLDOWN_MIN, 0) + "M (" + fmt(lr.sl_cooldown_min || P.SL_COOLDOWN_MIN || 240, 0) + "M AFTER SL)", true,
         locked.length ? "LOCKED: " + locked.join(", ") : "no symbol in cooldown"));
-      out.push(gateRow("INTRADAY CLOCK — NO ENTRIES AFTER " + (lr.entry_cutoff_et || "15:30") + " ET · FLAT ALL " + (lr.flat_by_close_et || "15:50") + " ET", true,
-        "no overnight holds — gap risk designed out", false));
+      out.push(gateRow("INTRADAY CLOCK — DYNAMIC CLOSE (≤30M CUTOFF · ≤10M FLAT · REG " + (lr.entry_cutoff_et || "15:30") + "/" + (lr.flat_by_close_et || "15:50") + " ET)", true,
+        "uses Alpaca /v2/clock next_close (handles half-days) — no overnight holds", false));
     } else {
       // ACTIVE cooldowns only (exits maps are historical). Windows come from the
       // engine's source via live_risk, falling back to the retired spot windows.
@@ -1259,7 +1259,7 @@
     $("stack-body").innerHTML =
       card("DECISION ENGINE", "halogen-qwen3.8-flash-next", "SELF-HOSTED · TYPED JSON · SCHEMA-CHECKED", [
         isNews
-          ? "Reads ONE fresh news headline + price context → typed JSON: action buy/no_trade, confidence, impact, target/stop, horizon, rationale"
+          ? "Reads ONE fresh news headline + price context → typed JSON: action buy/no_trade, confidence, impact, horizon, rationale (ATR brackets computed in code)"
           : spotRetired(D)
             ? "Returns probabilities, not prose — p(long) AND p(short) per contract, rise/fall-prob, confidence"
             : "Returns probabilities, not prose — p(buy) per pair, noul rise-prob, confidence",
@@ -1373,18 +1373,18 @@
     const steps = isNews ? [
       ["1", "SCAN", "ALPACA NEWS API EVERY CYCLE — FRESH HEADLINES ≤" + fmt(p.NEWS_WINDOW_MIN, 0) + "M ON A FIXED " +
         (((D.perp || {}).universe || []).length || 30) + "-NAME US-STOCK UNIVERSE (PARSED FROM ENGINE SOURCE)"],
-      ["2", "FILTER", "ONE CANDIDATE PER SYMBOL · DEDUPED AGAINST SEEN HEADLINES · ONE ENTRY PER SYMBOL PER DAY"],
+      ["2", "FILTER", "ONE CANDIDATE PER SYMBOL · DEDUPED AGAINST SEEN HEADLINES · RE-ENTRY COOLDOWN " + fmt(p.COOLDOWN_MIN, 0) + "M (" + fmt(p.SL_COOLDOWN_MIN || 240, 0) + "M AFTER SL)"],
       ["3", "GATES", "DETERMINISTIC PRE-GATES BEFORE ANY LLM CALL: SPREAD ≤" + fmt(p.MAX_SPREAD_PCT, 2) + "% · ASK-vs-LAST ≤" +
         fmt(p.ASK_VS_LAST_PCT, 2) + "% · QUOTE ≤" + fmt(p.QUOTE_STALE_S, 0) + "S · CHASE ≤+" + fmt(p.CHASE_CAP_PCT, 1) +
         "% DAY · KNIFE ≥" + fmt(p.KNIFE_FLOOR_PCT, 1) + "% — CODE, NOT OPINION"],
       ["4", "CONTEXT", "ONE HEADLINE + SUMMARY + PRICE CONTEXT (LAST/BID/ASK/DAY MOVE/VOLUME) + EQUITY + LEG BUDGET — THE MODEL SEES EXACTLY THIS"],
-      ["5", "DECIDE", "HALOGEN RETURNS TYPED JSON: ACTION buy|no_trade · CONFIDENCE · IMPACT · TARGET/STOP % · HORIZON · RATIONALE — SCHEMA-ENFORCED, FAILS CLOSED TO no_trade"],
+      ["5", "DECIDE", "HALOGEN RETURNS TYPED JSON: ACTION buy|no_trade · CONFIDENCE · IMPACT · HORIZON · RATIONALE — CATALYST CLASSIFICATION ONLY, FAILS CLOSED TO no_trade"],
       ["6", "VETO", "ENGINE BAR: CONF ≥" + fmt(p.CONF_FLOOR, 2) + " AND IMPACT ≠ LOW · MAX " + fmt(p.MAX_OPEN, 0) +
-        " OPEN SLOTS · BRACKET CLAMPED: TP " + fmt(p.TP_MIN, 1) + "–" + fmt(p.TP_MAX, 1) + "%, SL " + fmt(p.SL_MIN, 1) + "–" + fmt(p.SL_MAX, 1) + "%, TP ≥" + fmt(p.TP_SL_RATIO, 1) + "× SL"],
+        " OPEN SLOTS · ATR BRACKETS IN CODE: TP " + fmt(p.TP_MIN, 1) + "–" + fmt(p.TP_MAX, 1) + "%, SL " + fmt(p.SL_MIN, 1) + "–" + fmt(p.SL_MAX, 1) + "%, TP=" + fmt(p.TP_SL_RATIO, 1) + "×SL + TRAIL@65%TP"],
       ["7", "EXECUTE", "MARKET ORDER, FRACTIONAL SHARES · ALL-IN: " + Math.round((p.MAX_NOTIONAL_FRAC || 0.98) * 100) +
-        "% OF USD EQUITY / " + fmt(p.MAX_OPEN, 0) + " SLOTS · REGULAR HOURS ONLY 09:30–16:00 ET · COMMISSION-FREE"],
-      ["8", "MANAGE", "ENGINE-MANAGED TP/SL (5-MIN POLL — FRACTIONAL ORDERS CAN'T CARRY SERVER BRACKETS) · " + fmt(p.MAX_HOLD_H, 0) +
-        "H TIME EXIT · −" + fmt(p.DAILY_LOSS_PCT, 0) + "% DAILY BREAKER (UTC AUTO-CLEAR) · STOP/STOP_PERP KILL FILES · ORPHAN RECONCILIATION"],
+        "% OF USD EQUITY / " + fmt(p.MAX_OPEN, 0) + " SLOTS · REGULAR HOURS ONLY 09:30–16:00 ET (15M OPEN SETTLE) · COMMISSION-FREE"],
+      ["8", "MANAGE", "ENGINE-MANAGED ATR TP/SL + TRAIL (5-MIN POLL) · " + fmt(p.MAX_HOLD_H, 0) +
+        "H TIME EXIT · DYNAMIC FLAT-BY-CLOSE (≤10M BEFORE CLOSE) · −" + fmt(p.DAILY_LOSS_PCT, 0) + "% DAILY BREAKER · STOP/STOP_PERP KILL FILES · ORPHAN RECONCILIATION"],
     ] : [
       ["1", "SCAN", perps
         ? "CRYPTO X-PERP CONTRACTS EVERY CYCLE — ACCOUNT-SCOPED /account/instruments (MiFID USD-MARGINED)"
@@ -1885,8 +1885,11 @@
   }
   function setBaseTitle() {
     const D = CUR_DATA;
-    document.title = (D && D.equity && D.equity.day_pnl_pct !== undefined && D.equity.day_pnl_pct !== null
-      ? ((D.equity.day_pnl_pct >= 0 ? "+" : "") + D.equity.day_pnl_pct.toFixed(2) + "% · ")
+    const pct = (D && spotRetired(D) && D.perp && D.perp.stats && D.perp.stats.day_pnl_pct !== undefined && D.perp.stats.day_pnl_pct !== null)
+      ? D.perp.stats.day_pnl_pct
+      : (D && D.equity ? D.equity.day_pnl_pct : null);
+    document.title = (pct !== undefined && pct !== null
+      ? ((pct >= 0 ? "+" : "") + pct.toFixed(2) + "% · ")
       : "") + "OBEKT TERMINAL — Autonomous US-Stock News Trading, Live";
   }
 
@@ -1973,12 +1976,12 @@ function bootSequence(D) {
     "[ok] selectivity funnel .................... " + (f.pair_scans_all ? f.pair_scans_all.toLocaleString() : "—") + " SCANS → " + (f.opens || "—") + " TRADES OPENED",
     "[ok] halogen-qwen3.8-flash-next desk llm ... COMMENTARY STREAM ARMED",
     "[ok] news signal ............................ ALPACA NEWS API · FRESH HEADLINES ≤90M",
-    "[ok] risk layer ............................. ENGINE-MANAGED TP/SL + 48H TIME EXIT + −8% BREAKER",
+    "[ok] risk layer ............................. ENGINE-MANAGED ATR TP/SL + " + (((D.params || {}).MAX_HOLD_H) || 6) + "H EXIT + FLAT-BY-CLOSE + −" + (((D.params || {}).DAILY_LOSS_PCT) || 8) + "% BREAKER",
     "[ok] live capital ........................... " + (spotRetired
       ? "$" + (P.usdc_equity !== undefined ? P.usdc_equity.toFixed(2) : "—") + " USD · " +
         (ps.trades_all || 0) + " STOCK TRADES · OKX ERA RETIRED 11-19 (X-PERPS " +
         (((D.retired_okx || {}).trades_closed) || "—") + " TRADES · SPOT " +
-        (s.trades_all || 0) + " TRADES ON RECORD)"
+        ((((D.retired_spot || {}).stats) || {}).trades_all || (((D.engine || {}).spot_book) || {}).trades_closed || 0) + " TRADES ON RECORD)"
       : "€" + (eq.equity_eur !== undefined ? eq.equity_eur.toFixed(2) : "—") + " EQUITY · " +
         (s.trades_all || "—") + " REALIZED TRADES"),
     "",

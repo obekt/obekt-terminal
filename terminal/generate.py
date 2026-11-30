@@ -195,25 +195,29 @@ def _engine_bars(fname="okx_jev.py"):
 
 
 def _live_risk():
-    """Risk-state summary for the LIVE (stocks) book. v12 intraday: per-symbol
-    re-entry COOLDOWN after an exit (news_state.json 'exits'), <=6h time exit,
-    no entries after 15:30 ET, flat everything 15:50 ET, -8% daily breaker.
+    """Risk-state summary for the LIVE (stocks) book. v13 intraday: per-symbol
+    re-entry COOLDOWN after an exit (news_state.json 'exits', longer after SL),
+    <=6h time exit, dynamic close cutoffs (15:30/15:50 ET fallback), -8% daily breaker.
     Windows/limits parsed from the engine source, never hardcoded."""
     p = _live_params()
     exits = (_load_json(os.path.join(BASE, "news_state.json"), {}) or {}).get("exits") or {}
     cd_s = float(p.get("COOLDOWN_MIN") or 45) * 60
+    sl_cd_s = float(p.get("SL_COOLDOWN_MIN") or p.get("COOLDOWN_MIN") or 45) * 60
     locked = {}
     for k, v in exits.items():
         # engine writes {"ts": <epoch>, "sl": bool} (new) or a plain epoch (old)
+        is_sl = bool(v.get("sl")) if isinstance(v, dict) else False
         ts = v.get("ts") if isinstance(v, dict) else v
         try:
             ts = float(ts)
         except (TypeError, ValueError):
             continue
-        if time.time() - ts < cd_s:
+        lim_s = sl_cd_s if is_sl else cd_s
+        if time.time() - ts < lim_s:
             locked[k] = ts
     return {"loss_min": None, "win_min": None, "exits": {},
             "cooldown_min": p.get("COOLDOWN_MIN"),
+            "sl_cooldown_min": p.get("SL_COOLDOWN_MIN"),
             "reentry_locked": sorted(locked.keys()),
             "entry_cutoff_et": p.get("ENTRY_CUTOFF_ET"),
             "flat_by_close_et": p.get("FLAT_TIME_ET"),
@@ -1321,8 +1325,12 @@ def make_debrief(dossier):
     t = dossier["trade"]
     dec = dossier["decision"]
     fg = (dec.get("fear_greed") or {})
+    ccy = t.get("ccy") or "USD"
+    net_key = "net_usd" if ccy == "USD" else "net_eur"
+    ccy_rule = ("Currency is USD ($) — NEVER write EUR."
+                if ccy == "USD" else "Currency is EUR (€).")
     snap = json.dumps({
-        "inst": t["inst"], "net_eur": t["net_eur"], "upc": t["upc"],
+        "inst": t["inst"], "ccy": ccy, net_key: t["net_eur"], "upc": t["upc"],
         "held_min": t["age_min"], "exit": t["reason"], "entry_type": t.get("entry_type"),
         "vote": {"choice": dec.get("choice"), "conf": dec.get("confidence"),
                  "margin": None, "noul": dec.get("noul"),
@@ -1338,9 +1346,9 @@ def make_debrief(dossier):
         "You are the post-mortem voice of OBEKT TERMINAL, the dashboard of a LIVE autonomous US-stock "
         "news trader (Alpaca, long-only, fractional shares, real capital). "
         "One closed trade, raw telemetry:\n" + snap + "\n"
-        "Write ONE debrief line, max 150 chars, ALL-CAPS terminal voice: name what worked or failed "
-        "(news catalyst, entry timing, engine-managed TP/SL exit, model confidence vs outcome) using ONLY these facts. No advice, no filler. "
-        'Reply with the line alone, no JSON, no quotes.'
+        "Write ONE complete debrief sentence, max 140 chars, ALL-CAPS terminal voice: name what worked or failed "
+        "(news catalyst, entry timing, engine-managed TP/SL/trail/time exit, model confidence vs outcome) using ONLY these facts. "
+        + ccy_rule + " No advice, no filler. Reply with the complete line alone, no JSON, no quotes."
     )
     key = os.environ.get(LLM_KEY_ENV, "")
     if not key:
@@ -1352,14 +1360,16 @@ def make_debrief(dossier):
         body = json.dumps({
             "model": LLM_MODEL,
             "messages": [{"role": "user", "content": prompt}],
-            "max_tokens": 60, "temperature": 0.5,
+            "max_tokens": 120, "temperature": 0.4,
         }).encode()
         req = urllib.request.Request(LLM_URL, data=body, headers={
             "Content-Type": "application/json", "Authorization": "Bea" + "rer " + key})
         with urllib.request.urlopen(req, timeout=25) as r:
             resp = json.loads(r.read().decode())
         txt = resp["choices"][0]["message"]["content"].strip().strip('"').strip("'")
-        txt = txt.splitlines()[0][:160] if txt else None
+        txt = txt.splitlines()[0].strip() if txt else None
+        if txt and len(txt) > 160:
+            txt = txt[:157].rsplit(" ", 1)[0] + "..."
         return txt
     except Exception as ex:
         print("debrief failed: %s" % ex, file=sys.stderr)
@@ -1412,7 +1422,53 @@ DOSSIER_CANDLE_BACKFILL = 8  # cached dossiers get their chart backfilled, cappe
 # started reading the live log — the cache had the pre-fix empty result.
 # v3: venue change — stocks decisions carry headline/impact/rationale instead
 # of funding/fear&greed context.
-DOSSIER_SCHEMA = 3
+# v4: fix dossier trigger matching to require symbol match (multi-stock cycles
+# emit several jev events within seconds, so timestamp-only matching paired
+# trades with another stock's no_trade/buy call); USD-aware untruncated debriefs.
+DOSSIER_SCHEMA = 4
+
+
+def _match_trigger_jev(inst, ts_open, jev_events):
+    """Find the jev decision event that triggered an open for `inst`.
+    Prioritizes an exact directional vote for `inst`, then any evaluation of
+    `inst`, and only falls back to timestamp proximity for legacy logs."""
+    if not ts_open:
+        return None
+    base = inst.split("-")[0].lower()
+    want_choices = {"buy_" + base, "long_" + base, "short_" + base}
+
+    exact = None
+    in_pairs = None
+    fallback = None
+    for e in jev_events:
+        ets = parse_ts(e.get("ts", ""))
+        if not ets:
+            continue
+        dt = (ts_open - ets).total_seconds()
+        if not (-2 <= dt <= 600):
+            continue
+        ba = (e.get("answers") or {}).get("best_action") or {}
+        choice = str(ba.get("choice") or "").lower()
+        chosen_inst = e.get("chosen_inst")
+        pairs = (e.get("state") or {}).get("pairs") or {}
+        if chosen_inst == inst or choice in want_choices:
+            exact = e  # keep latest matching vote at/before open
+        elif inst in pairs:
+            in_pairs = e
+        elif dt >= 0:
+            fallback = e
+
+    if exact is not None:
+        return exact
+    if in_pairs is not None:
+        return in_pairs
+    # wider fallback for legacy logs with slightly drifted timestamps
+    for e in jev_events:
+        if base in json.dumps(e.get("answers") or {}).lower():
+            ets = parse_ts(e.get("ts", ""))
+            if ets and abs((ts_open - ets).total_seconds()) <= 900:
+                return e
+    return fallback
 
 
 def build_dossier(trip, events, jev_events, debrief_budget=0, candle_budget=0):
@@ -1420,6 +1476,7 @@ def build_dossier(trip, events, jev_events, debrief_budget=0, candle_budget=0):
     os.makedirs(DOSSIER_DIR, exist_ok=True)
     path = os.path.join(DOSSIER_DIR, trip["tid"] + ".json")
     cached = _load_json(path)
+    prev_candles = (cached or {}).get("candles") or []
     if cached and cached.get("schema") != DOSSIER_SCHEMA:
         cached = None
     if cached and cached.get("complete"):
@@ -1466,21 +1523,10 @@ def build_dossier(trip, events, jev_events, debrief_budget=0, candle_budget=0):
     ts_open = parse_ts(trip.get("open_ts") or "")
     ts_close = parse_ts(trip.get("close_ts") or "")
 
-    # the triggering jev call: nearest jev event at/before the open (<=10 min back)
-    trigger = None
-    for e in jev_events:
-        ets = parse_ts(e.get("ts", ""))
-        if not ets or not ts_open:
-            continue
-        dt = (ts_open - ets).total_seconds()
-        if -5 <= dt <= 600:
-            trigger = e  # keep last match before open
-    if trigger is None:
-        for e in jev_events:  # fallback: any call for this inst closest to open
-            if inst.split("-")[0].lower() in json.dumps(e.get("answers") or {}):
-                ets = parse_ts(e.get("ts", ""))
-                if ets and ts_open and abs((ts_open - ets).total_seconds()) <= 900:
-                    trigger = e
+    # the triggering jev call: match symbol first (multi-stock cycles emit
+    # back-to-back calls within seconds, so timestamp-only matching pairs the
+    # wrong stock/headline).
+    trigger = _match_trigger_jev(inst, ts_open, jev_events)
 
     state = (trigger or {}).get("state") or {}
     answers = (trigger or {}).get("answers") or {}
@@ -1557,7 +1603,7 @@ def build_dossier(trip, events, jev_events, debrief_budget=0, candle_budget=0):
         },
         "pre_entry_rejects": recent_rejects[-3:],
         "timeline": timeline,
-        "candles": fetch_trade_candles(inst, ts_open, ts_close) if ts_open and ts_close else [],
+        "candles": prev_candles or (fetch_trade_candles(inst, ts_open, ts_close) if ts_open and ts_close else []),
     }
     used = 0
     if dossier["complete"] and debrief_budget > 0:
@@ -1779,10 +1825,12 @@ def fetch_tickers(extra_insts=()):
     rows = {}
     for sym in wanted:
         try:
-            res = _yahoo_chart(sym, "interval=1d&range=5d")
+            res = _yahoo_chart(sym, "interval=1d&range=1d")
             meta = (res or {}).get("meta") or {}
             last = float(meta.get("regularMarketPrice") or 0)
-            prev = float(meta.get("chartPreviousClose") or meta.get("previousClose") or 0)
+            # With range=1d, chartPreviousClose is the prior trading session's
+            # close (with range=5d it was 5 sessions back, inflating daily %).
+            prev = float(meta.get("previousClose") or meta.get("chartPreviousClose") or 0)
             if not last:
                 continue
             rows[sym] = {
