@@ -19,6 +19,11 @@
   // the account even though the digits are right.
   const liveCcy = (D) => (D || {}).live_ccy || "USD";
   const money = (n, ccy) => (ccy === "USD" ? usd(n) : eur(n));
+  const sgnMoney = (n, sym) => {
+    if (n === null || n === undefined || isNaN(n)) return "—";
+    const v = Number(n);
+    return (v > 0 ? "+" : (v < 0 ? "−" : "")) + (sym || "$") + Math.abs(v).toFixed(2);
+  };
   const hhmm = (iso) => iso ? iso.slice(11, 16) : "—";
   const mmdd_hhmm = (iso) => iso ? iso.slice(5, 16).replace("T", " ") : "—";
   // Minutes since an ISO timestamp; null when unparseable so callers can
@@ -53,23 +58,24 @@
 
   /* ---------- top bar ---------- */
   function renderTop(D) {
-    // Compact one-liner from the payload (generate.py _engine_header). The header
-    // must NOT compose version + venue + mode itself: that produced 179 chars /
-    // 1256px, wrapped the bar into four rows, repeated "X-PERPS" twice (once in the
-    // version string, once in the venue) and put the RETIRED spot engine's version
-    // next to the live one. Fallback keeps the old behaviour if header is absent.
-    $("engine-meta").textContent =
-      (D.engine || {}).header ||
-      ((D.engine || {}).version + " · " + (D.engine || {}).venue);
-    // persistent open-position badge (visible while scrolled anywhere on page)
+    const P = D.perp || {};
+    const em = $("engine-meta");
+    if (em) {
+      const ver = P.engine || ((D.engine || {}).header || "").split(" · ")[0] || "v14.0-regimegate";
+      em.textContent = ver;
+      em.title = (D.engine || {}).header || ver;
+    }
+    const lp = $("live-pill"), lpt = $("live-pill-txt");
+    if (lp && lpt) {
+      const mktOpen = P.market_open !== false;
+      lp.className = "status-pill " + (P.halted ? "closed" : (mktOpen ? "live" : "closed"));
+      lpt.textContent = P.halted ? "HALTED" : (mktOpen ? "MARKET OPEN" : "MARKET CLOSED");
+    }
     const badge = document.getElementById("pos-badge");
     if (badge) {
       const ob = openBook(D);
       if (!ob.length) {
-        // "FLAT — NO OPEN POSITION" said the same thing twice at 209px. FLAT is the
-        // word traders use; the detail goes in the tooltip and the hero already
-        // spells out "no open X-Perp position · capital in USDC".
-        badge.textContent = "◆ FLAT";
+        badge.textContent = "FLAT";
         badge.title = "No open position — capital sitting in USD cash";
         badge.className = "topmeta pos-badge flat";
       } else {
@@ -84,59 +90,35 @@
         badge.className = "topmeta pos-badge";
       }
     }
-    $("contact").textContent = D.contact;
+    if ($("contact")) $("contact").textContent = "Obekt Autonomous Trading Platform · Built by Obekt AI Works";
     const genMs = Date.parse(D.generated);
     const ageMin = Math.round((Date.now() - genMs) / 60000);
     const stale = ageMin > 20;
-    $("gen").innerHTML = (stale
-      ? '<span class="neg">⚠ FEED STALE — LAST SNAPSHOT ' + ageMin + "M AGO (ENGINE MAY BE PAUSED)</span> · "
-      : "") +
-      "SNAPSHOT " + D.generated.replace("T", " ").slice(0, 19) +
-      " UTC · BUILD " + D.build_ms + "MS · FEED: ALPACA NEWS + YAHOO TICKERS + LIVE ENGINE LOG";
+    if ($("gen")) {
+      $("gen").innerHTML = (stale
+        ? '<span class="neg">Feed stale (' + ageMin + "m ago)</span> · "
+        : "") +
+        "Updated " + D.generated.replace("T", " ").slice(0, 16) + " UTC";
+    }
   }
 
   /* ---------- cycle countdown ---------- */
   function renderCountdown() {
-    if (!CUR_DATA) return;
+    const el = $("cycle-countdown");
+    if (!CUR_DATA || !el) return;
     const last = Date.parse(CUR_DATA.last_event_ts || CUR_DATA.generated);
     const cycleMs = (CUR_DATA.engine.cycle_s || 300) * 1000;
     const rem = last + cycleMs - Date.now();
     if (rem <= 0) {
-      $("cycle-countdown").innerHTML = '<span style="color:var(--amber)">◉ CYCLE RUNNING — SCANNING…</span>';
+      el.innerHTML = '<span class="am">Scanning…</span>';
       return;
     }
     const m = Math.floor(rem / 60000), s = Math.floor(rem % 60000 / 1000);
-    $("cycle-countdown").textContent = "NEXT CYCLE " + String(m).padStart(2, "0") + ":" + String(s).padStart(2, "0");
+    el.textContent = "Next " + String(m).padStart(2, "0") + ":" + String(s).padStart(2, "0");
   }
 
-  /* ---------- marquee ---------- */
-  function renderMarquee(D) {
-    const sparks = D.sparks || {};
-    const parts = (D.tickers || []).map(t => {
-      const sp = sparks[t.inst] ? '<span class="marq-spark ' + (t.chg24h_pct >= 0 ? "up" : "dn") + '">' + spark(sparks[t.inst], 14) + "</span> " : "";
-      return sp + '<b>' + esc(t.inst.replace("-EUR", "")) + '</b> ' +
-        fmt(t.last, t.last < 10 ? 4 : (t.last < 1000 ? 2 : 0)) +
-        ' <span class="' + (t.chg24h_pct >= 0 ? "up" : "dn") + '">' + sgn(t.chg24h_pct) + "%</span>";
-    });
-    const eq = D.equity || {};
-    const st = D.stats || {};
-    const P = D.perp || {}, ps = P.stats || {};
-    const spotRetired = /retired/i.test(String(((D.engine || {}).spot_book || {}).status || ""));
-    // With spot retired the ticker's EQ/% lead must be the LIVE book (perp USDC),
-    // not spot's frozen EUR equity — otherwise the marquee shows a number that
-    // stopped moving the day spot was switched off.
-    const head = spotRetired
-      ? '<b>EQ</b> $' + fmt(P.usdc_equity, 2) +
-        ' <span class="' + ((ps.day_pnl_pct || 0) >= 0 ? "up" : "dn") + '">' + sgn(ps.day_pnl_pct) +
-        '%</span> <span class="dim">ALL ' + sgn(ps.net_all_pct) + '%</span>  <span class="dim">·</span>  '
-      : '<b>EQ</b> ' + eur(eq.equity_eur) +
-        ' <span class="' + ((eq.day_pnl_eur || 0) >= 0 ? "up" : "dn") + '">' + sgn(eq.day_pnl_pct) +
-        '%</span> <span class="dim">ALL ' + sgn(st.net_all_pct) + '%</span>  <span class="dim">·</span>  ';
-    const fg = (D.sentiment || {}).fear_greed;
-    const tail = fg ? '  <span class="dim">·</span>  <b>F&amp;G</b> ' + fg.value + " " + esc(fg.label) : "";
-    const line = head + parts.join('  <span class="dim">·</span>  ') + tail + "   ▚▚▚   ";
-    $("marquee").innerHTML = "<span>" + line + line + "</span>";
-  }
+  /* ---------- marquee (retired in clean layout — no-op) ---------- */
+  function renderMarquee() {}
 
   /* ---------- HERO ---------- */
   function openBook(D) {
@@ -160,97 +142,72 @@
   }
   function renderHero(D) {
     const e = D.equity || {}, s = D.stats || {}, f = D.funnel || {};
-    const j = D.jev_latest || {};
-    const cell = (k, v, sub, cls_, big) =>
-      '<div class="hero-cell' + (big ? " hero-big" : "") + '"><div class="hk">' + k + '</div><div class="hv ' + (cls_ || "") + '">' + v + "</div>" +
+    const cell = (k, v, sub, cls_) =>
+      '<div class="hero-cell"><div class="hk">' + k + '</div><div class="hv ' + (cls_ || "") + '">' + v + "</div>" +
       (sub ? '<div class="hs">' + sub + "</div>" : "") + "</div>";
-    const pnlCls = (e.day_pnl_eur || 0) >= 0 ? "g" : "r";
-    const choice = (j.choice || "—").toUpperCase();
-    const noTrade = j.choice === "no_trade" || !j.choice;
     const sb = (D.engine || {}).spot_book || {};
     const spotRetired = /retired/i.test(String(sb.status || ""));
     const P = D.perp || {}, ps = P.stats || {};
-    // OPEN POSITION cell — the single most important live fact, so it leads.
     const ob = openBook(D);
     let posV, posSub, posCls;
     if (!ob.length) {
       posV = "FLAT";
-      posSub = spotRetired ? "no open stock position · capital in USD" : "no open position · both engines in cash";
+      posSub = "0 open · max " + ((D.params || {}).MAX_OPEN || 3) + " slots";
       posCls = "w";
     } else {
       const r = ob[0];
-      const arrow = r.side === "short" ? "▼ SHORT" : "▲ LONG";
-      posV = arrow + " " + r.inst + (ob.length > 1 ? " +" + (ob.length - 1) : "");
-      posSub = (r.upc === null || r.upc === undefined ? "" : sgn(r.upc) + "% · ") + r.book + " · " + r.note;
+      const arrow = r.side === "short" ? "▼ " : "▲ ";
+      posV = arrow + r.inst + (ob.length > 1 ? " +" + (ob.length - 1) : "");
+      posSub = (r.upc === null || r.upc === undefined ? "" : sgn(r.upc) + "% · ") + r.note;
       posCls = r.side === "short" ? "r" : "g";
     }
-    // The LIVE book is X-Perps. Its all-time % is measured against capital put
-    // INTO that book (injections are capital, not P&L). The retired spot book's
-    // final record is shown alongside, clearly labelled, not blended in.
-    const allTimeV = spotRetired
-      ? sgn(ps.net_all_pct) + "%"
-      : sgn(s.net_all_pct) + "%";
-    const allTimeSub = spotRetired
-      ? ((ps.trades_all || 0) + " stock trades · $" + fmt(ps.capital_usd, 2) + " in book")
-      : (s.trades_all + " trades · " + fmt(s.win_rate_pct, 1) + "% win");
-    // LATEST VOTE: with spot retired the live decision stream is the perp book's.
-    // Fall back to spot's jev_latest only when the perp book has never decided.
-    const pj = P.last_jev || {};
-    const liveJ = (spotRetired && pj.choice) ? pj : j;
-    const lvChoice = String(liveJ.choice || "—").toUpperCase();
-    const lvNoTrade = liveJ.choice === "no_trade" || !liveJ.choice;
-    const lvSide = String(liveJ.chosen_side || "").toLowerCase();
-    const lvArrow = lvSide === "short" ? "▼ " : (lvSide === "long" ? "▲ " : "");
-    const lvConf = liveJ.confidence !== undefined ? liveJ.confidence : liveJ.conf;
-    // TODAY: with spot retired, the live book's day P&L is the perp book's.
-    // (Spot's day_pnl_pct freezes at its final value once the engine stops.)
+    const allTimePct = spotRetired ? ps.net_all_pct : s.net_all_pct;
+    const allTimeV = sgn(allTimePct) + "%";
+    const allTimeSub = (s.trades_all || ps.trades_all || 0) + " trades · $" + fmt(s.capital_base || ps.capital_usd || 123.53, 2) + " base";
     const todayPct = spotRetired && ps.day_pnl_pct !== undefined && ps.day_pnl_pct !== null
       ? ps.day_pnl_pct : e.day_pnl_pct;
     const todayTrades = spotRetired ? (ps.day_trades || 0) : (e.day_trades || 0);
-    const todayCls = (todayPct || 0) >= 0 ? "g" : "r";
+    const todayCls = (todayPct || 0) > 0 ? "g" : ((todayPct || 0) < 0 ? "r" : "w");
+    const wr = s.win_rate_pct !== undefined ? fmt(s.win_rate_pct, 1) + "%" : fmt(ps.win_rate_pct, 0) + "%";
+    const pf = s.profit_factor !== undefined ? "PF " + fmt(s.profit_factor, 2) : "";
+    const wl = (s.wins !== undefined && s.losses !== undefined) ? (s.wins + "W / " + s.losses + "L" + (pf ? " · " + pf : "")) : pf;
+    const lt = D.lifetime || {};
     $("hero-body").innerHTML =
-      cell("OPEN POSITION", posV, posSub, posCls, true) +
-      cell(spotRetired ? "STOCKS EQUITY (LIVE)" : "EQUITY", "$" + fmt(P.usdc_equity, 2),
-        spotRetired ? "USD cash · long-only · no leverage" : "spot EUR + $" + fmt(P.usdc_equity) + " perp USDC",
-        "w", true) +
-      cell("TODAY", sgn(todayPct) + "%", todayTrades + " trades closed \u00b7 UTC day", todayCls, true) +
-      cell(spotRetired ? "ALL-TIME — STOCKS" : "ALL-TIME", allTimeV, allTimeSub,
-        cls(spotRetired ? ps.net_all_pct : s.net_all_pct)) +
-      cell("LATEST VOTE", lvNoTrade ? "FLAT" : lvArrow + lvChoice.replace("BUY_", "").replace("SHORT_", "").replace("LONG_", ""),
-        lvNoTrade ? "model: standing aside" : "conf " + fmt(lvConf) + (spotRetired ? " · news" : ""),
-        lvNoTrade ? "w" : "g") +
-      cell("CYCLES RUN", (f.cycles || 0).toLocaleString(), (f.jev_calls || 0) + " model calls · ~5m each", "") +
-      cell("UPTIME", f.uptime_h ? Math.floor(f.uptime_h / 24) + "D " + Math.round(f.uptime_h % 24) + "H" : "—", "since " + (f.first_ts || "").slice(5, 10), "w") +
-      cell("MODEL COST", "$" + fmt(f.usd_today, 4), "today · avg " + (f.avg_input_tok || "?") + " tok/call", "g") +
-      // Lifetime honesty: the hero cells above describe ONLY the stocks book.
-      // The signed chain carries the full account history — peak → latest daily
-      // anchor, including the retired books' losses — so the deck never implies
-      // a flat all-time record. Label the signed-chain endpoint with its anchor
-      // date so it doesn't look like a stale contradiction next to live equity.
-      '<div class="hero-lifetime">LIFETIME ACCOUNT (SIGNED CHAIN): $' + fmt((D.lifetime || {}).peak || 146.80) + ' peak ' + esc((D.lifetime || {}).peak_date || "11-14") + ' → $' + fmt((D.lifetime || {}).now || 123.53) + ' (daily anchor ' + esc((D.lifetime || {}).now_date || "00:00Z") + ', ' + (((D.lifetime || {}).drawdown_pct) ?? -15.9) + '%) · this stocks book was funded 11-19 from the retired OKX book · retired losses: OKX −$26.68, SPOT −€21.03 (RETIRED BOOKS section below) · full signed history → <a href="/verify">/verify</a></div>';
+      '<div class="hero-grid">' +
+      cell("Live Equity", "$" + fmt(P.usdc_equity, 2), "USD cash · 1× long-only", "w") +
+      cell("Stocks Return", allTimeV, allTimeSub, (allTimePct || 0) >= 0 ? "g" : "r") +
+      cell("Win Rate", wr, wl || "realized ledger", "w") +
+      cell("Open Position", posV, posSub, posCls) +
+      cell("Today (UTC)", sgn(todayPct) + "%", todayTrades + " trades · " + (f.cycles || 0).toLocaleString() + " cycles", todayCls) +
+      '</div>' +
+      '<div class="hero-lifetime">' +
+      '<span><strong>Lifetime Signed Record:</strong> <span class="mono-inline">$' + fmt(lt.peak || 146.80) + '</span> peak (' + esc(lt.peak_date || "11-14") + ') → <span class="mono-inline">$' + fmt(lt.now || 123.69) + '</span> (' + esc(lt.now_date || "12-11") + ', ' + (lt.drawdown_pct ?? -15.7) + '%) · includes retired OKX (−$26.68) &amp; Spot EUR (−€21.03)</span>' +
+      '<span><a href="#history" class="tab-jump" data-tab="history">View Retired Books</a> · <a href="/verify">Verify Chain ↗</a></span>' +
+      '</div>';
+    document.querySelectorAll(".tab-jump").forEach(a => {
+      a.onclick = (ev) => { ev.preventDefault(); activateTab(a.getAttribute("data-tab")); };
+    });
   }
 
   /* ---------- desk note ---------- */
   function renderDesk(D) {
     const dn = D.desk_note || {};
-    // Show the note's age, and flag it when a position changed AFTER the note was
-    // written. Without that, a note saying "flat" sits next to a badge showing a
-    // live position and the two look like one of them is lying, when really the
-    // note is just older. generate.py now refreshes on position change, so this
-    // should rarely fire — but if it does, say so instead of showing a silent
-    // contradiction.
     const aMin = ageMin(dn.generated);
     const noteTs = Date.parse(dn.generated || "");
     const newestOpen = Math.max(0, ...((D.perp || {}).positions || []).map(p =>
       Date.parse(p.opened_ts || "") || 0));
     const superseded = newestOpen && noteTs && newestOpen > noteTs;
-    $("desk-model").textContent = "LLM: " + (dn.model || "—") + " · " +
-      (dn.generated ? dn.generated.slice(0, 16).replace("T", " ") + " UTC" : "") +
-      (aMin !== null ? " (" + aMin + "M AGO)" : "") +
-      (superseded ? " · ⚠ PRE-DATES CURRENT POSITION" : "");
-    $("desk-note").textContent = dn.desk_note || "AWAITING DESK COMMENTARY…";
-    $("decision-line").textContent = "▸ " + (dn.decision_line || "") +
-      (superseded ? "  [position opened after this note was written — see the badge and stocks panel above]" : "");
+    if ($("desk-model")) {
+      $("desk-model").textContent = (dn.model || "halogen") + " · " +
+        (dn.generated ? dn.generated.slice(5, 16).replace("T", " ") + " UTC" : "—") +
+        (aMin !== null ? " (" + aMin + "m ago)" : "") +
+        (superseded ? " · pre-dates open pos" : "");
+    }
+    if ($("desk-note")) $("desk-note").textContent = dn.desk_note || "Awaiting desk commentary…";
+    if ($("decision-line")) {
+      $("decision-line").textContent = (dn.decision_line || "No recent decision summary.") +
+        (superseded ? " [position opened after this note]" : "");
+    }
   }
 
   /* ---------- perf ---------- */
@@ -368,30 +325,30 @@
       const c = pj.criteria || {};
       const na = !pj.chosen_inst;
       const confV = pj.conf;
-      out.push(gateRow("NEWS SIGNAL — FRESH HEADLINES ≤" + fmt(P.NEWS_WINDOW_MIN, 0) + "M (ALPACA NEWS API)", true,
-        "universe " + (lm.n_universe || (D.perp || {}).universe.length || "?") + " stocks · " +
-        (lm.n_fresh_headlines === undefined ? "?" : lm.n_fresh_headlines) + " fresh headlines · " +
-        (lm.n_ranked || 0) + " candidates last scan", false));
-      out.push(gateRow("MARKET HOURS 09:30–16:00 ET", (D.perp || {}).market_open !== false,
-        (D.perp || {}).market_open === false ? "CLOSED — entries wait for the next open (normal)" : "regular session open", false));
-      out.push(gateRow("SPREAD ≤" + fmt(P.MAX_SPREAD_PCT, 2) + "% · ASK-vs-LAST ≤" + fmt(P.ASK_VS_LAST_PCT, 2) + "% · QUOTE ≤" + fmt(P.QUOTE_STALE_S, 0) + "S", true,
-        "deterministic pre-gates, checked before any LLM call", false));
-      out.push(gateRow("CHASE CAP ≤+" + fmt(P.CHASE_CAP_PCT, 1) + "% DAY · KNIFE FLOOR ≥" + fmt(P.KNIFE_FLOOR_PCT, 1) + "%", true,
-        "no chasing a name already up big · no catching a collapsing one", false));
+      out.push(gateRow("News Signal — Fresh Headlines ≤" + fmt(P.NEWS_WINDOW_MIN, 0) + "m", true,
+        (lm.n_universe || ((D.perp || {}).universe || []).length || 60) + " stocks · " +
+        (lm.n_fresh_headlines === undefined ? "?" : lm.n_fresh_headlines) + " fresh · " +
+        (lm.n_ranked || 0) + " candidates", false));
+      out.push(gateRow("Market Hours (09:30–16:00 ET, 15m Open Settle)", (D.perp || {}).market_open !== false,
+        (D.perp || {}).market_open === false ? "Closed — entries wait for 09:45 ET" : "Regular session open", false));
+      out.push(gateRow("Broad-Tape Regime Gate (SPY >" + fmt(P.SPY_FLOOR_PCT !== undefined ? P.SPY_FLOOR_PCT : -1.0, 1) + "% · QQQ >" + fmt(P.QQQ_FLOOR_PCT !== undefined ? P.QQQ_FLOOR_PCT : -1.25, 2) + "%)", true,
+        "Blocks longs in broad sell-offs; exits stay active", false));
+      out.push(gateRow("Tape Confirmation +" + fmt(P.MIN_DAY_CHG_PCT !== undefined ? P.MIN_DAY_CHG_PCT : 0.5, 1) + "% to +" + fmt(P.CHASE_CAP_PCT, 1) + "% · Quote ≤" + fmt(P.QUOTE_STALE_S, 0) + "s", true,
+        "No buying red stocks · no chasing >+" + fmt(P.CHASE_CAP_PCT, 1) + "%", false));
+      out.push(gateRow("Pre-LLM Noise Filter & " + fmt(P.STORY_DEDUPE_H || 48, 0) + "h Story Dedupe", true,
+        "Blocks roundups, op-eds, clickbait · max " + fmt(P.MAX_ENTRIES_PER_SYM_DAY || 1, 0) + " entry/sym/day", false));
       if (pj && pj.criteria) {
-        out.push(gateRow("CONF FLOOR ≥" + fmt(c.conf_floor, 2) + " (stocks burn-in)", na ? null : c.conf_ok,
-          "actual " + fmt(confV) + " · halogen typed-JSON confidence", na));
-        out.push(gateRow("IMPACT ≥ MEDIUM", na ? null : c.impact_ok,
-          "model tagged: " + (c.impact || "—") + " · low-impact news never trades", na));
-        out.push(gateRow("FINAL ENGINE VERDICT", c.fire,
-          c.fire ? "TRADE AUTHORIZED" : (na ? "MODEL: NO-TRADE" : "BELOW BAR — STAND ASIDE"), na));
+        out.push(gateRow("Model Confidence ≥" + fmt(c.conf_floor, 2) + " & Impact ≥ Medium", na ? null : (c.conf_ok && c.impact_ok),
+          "Last call: conf " + fmt(confV) + " · impact " + (c.impact || "—") + " · strict JSON only", na));
+        out.push(gateRow("Final Engine Verdict", c.fire,
+          c.fire ? "Trade authorized" : (na ? "Model: no-trade" : "Below bar — stand aside"), na));
       }
-      out.push(gateRow("MAX OPEN " + fmt(P.MAX_OPEN, 0) + " SLOTS · RE-ENTRY COOLDOWN " + fmt(P.COOLDOWN_MIN, 0) + "M", true,
-        "all-in fractional sizing ~equity×" + fmt(P.MAX_NOTIONAL_FRAC, 2) + "/" + fmt(P.MAX_OPEN, 0) + " per leg", false));
-      out.push(gateRow("TP ≥" + fmt(P.TP_SL_RATIO, 1) + "× SL · TP " + fmt(P.TP_MIN, 1) + "–" + fmt(P.TP_MAX, 1) + "% · SL " + fmt(P.SL_MIN, 1) + "–" + fmt(P.SL_MAX, 1) + "%", true,
-        "bracket geometry clamped in code, not by the model", false));
-      out.push(gateRow("ENGINE-MANAGED TP/SL + " + fmt(P.MAX_HOLD_H, 0) + "H TIME EXIT", true,
-        "fractional orders can't carry server brackets — the engine polls 5m and exits", false));
+      out.push(gateRow("Slots & Cash Sizing (" + fmt(P.MAX_OPEN, 0) + " Max Slots)", true,
+        "min(equity×" + fmt(P.MAX_NOTIONAL_FRAC, 2) + "/" + fmt(P.MAX_OPEN, 0) + ", cash×" + fmt(P.MAX_NOTIONAL_FRAC, 2) + ") · no pyramiding", false));
+      out.push(gateRow("ATR Volatility Brackets (Code-Computed)", true,
+        "SL " + fmt(P.SL_MIN, 1) + "–" + fmt(P.SL_MAX, 1) + "% · TP " + fmt(P.TP_MIN, 2) + "–" + fmt(P.TP_MAX, 1) + "% · trail@" + Math.round((P.TRAIL_ARM_FRAC || 0.55) * 100) + "%TP", false));
+      out.push(gateRow("60s File-Locked Exit Poll + " + fmt(P.MAX_HOLD_H, 0) + "h Time Exit", true,
+        "Broker NBBO exits every 60s when open · 0 API calls when flat", false));
     } else if (isMom) {
       // retired OKX v10 fade shape (kept for frozen-history rendering)
       const lm = (D.perp || {}).last_mom || {};
@@ -428,15 +385,15 @@
     if (!isNews) {
       out.push(gateRow(usePerp ? "DEPTH FLOOR (top5 book ≥ 3× notional)" : "DEPTH FLOOR (top5 book ≥ €1.5k)", true, "hard pre-entry re-check, ≥3× stake"));
     }
-    out.push(gateRow("DAILY LOSS BREAKER −" + fmt(isNews ? P.DAILY_LOSS_PCT : 8, 0) + "%", !r.breaked && !((D.perp || {}).breaked),
-      (r.breaked || (D.perp || {}).breaked) ? "TRIPPED — HALTED" : "clear"));
+    out.push(gateRow("Daily Loss Breaker (−" + fmt(isNews ? P.DAILY_LOSS_PCT : 8, 0) + "%)", !r.breaked && !((D.perp || {}).breaked),
+      (r.breaked || (D.perp || {}).breaked) ? "Tripped — halted" : "Clear"));
     if (isNews) {
       const lr = D.live_risk || {};
       const locked = lr.reentry_locked || [];
-      out.push(gateRow("RE-ENTRY COOLDOWN " + fmt(lr.cooldown_min || P.COOLDOWN_MIN, 0) + "M (" + fmt(lr.sl_cooldown_min || P.SL_COOLDOWN_MIN || 240, 0) + "M AFTER SL)", true,
-        locked.length ? "LOCKED: " + locked.join(", ") : "no symbol in cooldown"));
-      out.push(gateRow("INTRADAY CLOCK — DYNAMIC CLOSE (≤30M CUTOFF · ≤10M FLAT · REG " + (lr.entry_cutoff_et || "15:30") + "/" + (lr.flat_by_close_et || "15:50") + " ET)", true,
-        "uses Alpaca /v2/clock next_close (handles half-days) — no overnight holds", false));
+      out.push(gateRow("Re-Entry Cooldown (" + fmt(lr.cooldown_min || P.COOLDOWN_MIN, 0) + "m / " + fmt(lr.sl_cooldown_min || P.SL_COOLDOWN_MIN || 240, 0) + "m Post-SL)", true,
+        locked.length ? "Locked: " + locked.join(", ") : "No symbol in cooldown"));
+      out.push(gateRow("Dynamic Intraday Close (≤30m Cutoff · ≤10m Flat)", true,
+        "Alpaca /v2/clock next_close (half-day safe) — no overnight holds", false));
     } else {
       // ACTIVE cooldowns only (exits maps are historical). Windows come from the
       // engine's source via live_risk, falling back to the retired spot windows.
@@ -468,44 +425,43 @@
 
   /* ---------- equity curve (SVG) ---------- */
   function renderEquity(D) {
-    // v4: cumulative realized P&L as PERCENT, not fiat (fall back to fiat series
-    // only for old frozen sample_data so the zero-cred demo never renders empty)
     const S = D.stats || {};
     const cum = S.cum_pnl_pct || S.cum_pnl || [];
     const isPct = !!S.cum_pnl_pct;
-    $("equity-meta").textContent = cum.length + " CLOSED TRADES · LEDGER-VERIFIED, NET OF FEES · " +
-      (isPct ? "RETURN VS CAPITAL PUT IN (%)" : "NET P&L");
-    if (cum.length < 2) { $("equity-body").textContent = "AWAITING TRADES…"; return; }
-    const W = 1000, H = 150, PAD = 8;
+    if ($("equity-meta")) {
+      $("equity-meta").textContent = cum.length + " closed trades · net of fees · " +
+        (isPct ? "return vs capital (%)" : "net P&L");
+    }
+    if (cum.length < 2) { $("equity-body").textContent = "Awaiting closed trades…"; return; }
+    const W = 1000, H = 158, PADX = 14, PADT = 22, PADB = 20;
     const mn = Math.min(0, Math.min.apply(null, cum)), mx = Math.max(0, Math.max.apply(null, cum));
     const rng = (mx - mn) || 1;
-    const X = (i) => PAD + i * (W - 2 * PAD) / (cum.length - 1);
-    const Y = (v) => H - PAD - (v - mn) * (H - 2 * PAD) / rng;
+    const X = (i) => PADX + i * (W - 2 * PADX) / (cum.length - 1);
+    const Y = (v) => H - PADB - (v - mn) * (H - PADT - PADB) / rng;
     const path = cum.map((v, i) => (i ? "L" : "M") + X(i).toFixed(1) + "," + Y(v).toFixed(1)).join(" ");
     const zeroY = Y(0).toFixed(1);
     const area = path + " L" + X(cum.length - 1).toFixed(1) + "," + zeroY + " L" + X(0).toFixed(1) + "," + zeroY + " Z";
     const last = cum[cum.length - 1];
-    const col = last >= 0 ? "#00e04b" : "#ff3b30";
-    const colA = last >= 0 ? "rgba(0,224,75,.10)" : "rgba(255,59,48,.10)";
-    const dots = cum.map((v, i) =>
-      '<circle cx="' + X(i).toFixed(1) + '" cy="' + Y(v).toFixed(1) + '" r="1.7" fill="' + (v >= 0 ? "#0a7a30" : "#7a231c") + '"/>').join("");
+    const col = last >= 0 ? "#10b981" : "#ef4444";
+    const gradId = last >= 0 ? "eqGradG" : "eqGradR";
     const trips = D.trades || [];
     $("equity-body").innerHTML =
       '<div class="eqwrap"><svg viewBox="0 0 ' + W + " " + H + '" preserveAspectRatio="none">' +
-      '<line x1="0" y1="' + zeroY + '" x2="' + W + '" y2="' + zeroY + '" stroke="#33290f" stroke-dasharray="3,3"/>' +
-      '<path d="' + area + '" fill="' + colA + '"/>' +
-      '<path d="' + path + '" fill="none" stroke="' + col + '" stroke-width="1.6"/>' +
-      dots +
-      '<text x="' + (W - 8) + '" y="' + Math.max(12, Y(last) - 6).toFixed(1) + '" fill="' + col + '" font-size="12" text-anchor="end" font-family="monospace">' + sgn(last) + "%</text>" +
-      '<text x="8" y="' + (Y(mx) + 10).toFixed(1) + '" fill="#8a867a" font-size="9" font-family="monospace">PEAK ' + sgn(mx) + "%</text>" +
-      '<text x="8" y="' + Math.min(H - 3, Y(mn) - 3).toFixed(1) + '" fill="#8a867a" font-size="9" font-family="monospace">TROUGH ' + sgn(mn) + "%</text>" +
+      '<defs><linearGradient id="' + gradId + '" x1="0" y1="0" x2="0" y2="1">' +
+      '<stop offset="0%" stop-color="' + col + '" stop-opacity="0.22"/>' +
+      '<stop offset="100%" stop-color="' + col + '" stop-opacity="0.01"/>' +
+      '</linearGradient></defs>' +
+      '<line x1="' + PADX + '" y1="' + zeroY + '" x2="' + (W - PADX) + '" y2="' + zeroY + '" stroke="#2c384d" stroke-dasharray="4,4"/>' +
+      '<path d="' + area + '" fill="url(#' + gradId + ')"/>' +
+      '<path d="' + path + '" fill="none" stroke="' + col + '" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>' +
+      '<circle cx="' + X(cum.length - 1).toFixed(1) + '" cy="' + Y(last).toFixed(1) + '" r="3.5" fill="' + col + '"/>' +
+      '<text x="' + (W - PADX) + '" y="14" fill="' + col + '" font-size="12.5" font-weight="700" text-anchor="end" font-family="monospace">Current ' + sgn(last) + "%</text>" +
+      '<text x="' + PADX + '" y="14" fill="#7b889c" font-size="10.5" font-family="monospace">Peak ' + sgn(mx) + "% · Trough " + sgn(mn) + "%</text>" +
       "</svg></div>" +
-      '<div class="dim" style="font-size:9.5px">' + (trips.length
-        ? ('← FIRST CLOSED TRADE ' + esc(mmdd_hhmm(trips[trips.length - 1].close_ts)) +
-           " UTC · LATEST " + esc(mmdd_hhmm(trips[0].close_ts)) +
-           " UTC → · SHOWING LAST " + Math.min(cum.length, 68) + " OF " + cum.length)
-        : "NO CLOSED TRADES YET — THE CURVE STARTS AT THE FIRST FILL") +
-      " · RAW MATERIAL: ENGINE LOG OF ALPACA FILLS · SIGNED DAILY → /VERIFY</div>";
+      '<div class="table-note">' + (trips.length
+        ? ('Latest close ' + esc(mmdd_hhmm(trips[0].close_ts)) + ' UTC · ' + cum.length + ' realized stock trades')
+        : "No closed trades yet") +
+      ' · Source: live Alpaca fill log · <a href="/verify">Daily signed chain ↗</a></div>';
   }
 
   /* ---------- funnel ---------- */
@@ -532,9 +488,9 @@
     ];
     const mx = Math.max(1, ...rows.map(r => r[0] || 0));
     const html = rows.map(r => {
-      const w = Math.max(0.6, Math.sqrt((r[0] || 0) / mx) * 100);
+      const w = Math.max(1.5, Math.sqrt((r[0] || 0) / mx) * 100);
       return '<div class="funnel-row"><div class="funnel-n">' + (r[0] === undefined || r[0] === null ? "—" : Number(r[0]).toLocaleString()) +
-        '</div><div class="funnel-bar" style="width:' + w.toFixed(1) + '%"></div>' +
+        '</div><div class="funnel-bar-wrap"><div class="funnel-bar" style="width:' + w.toFixed(1) + '%"></div></div>' +
         '<div><div class="funnel-lbl">' + esc(r[1]) + '</div><div class="funnel-sub">' + esc(r[2]) + "</div></div></div>";
     }).join("");
     const rej = f.gate_rejects || 0;
@@ -557,44 +513,47 @@
       const pts = (D.scatter || []).filter(p => p.conf !== null && p.conf !== undefined);
       if (pts.length < 3) { $("scatter-body").textContent = "AWAITING NEWS CALLS…"; return; }
       const W = 1000, H = 190, PAD = 26;
-      const confBar = (P.CONF_FLOOR !== undefined ? P.CONF_FLOOR : 0.60);
-      const chase = (P.CHASE_CAP_PCT !== undefined ? P.CHASE_CAP_PCT : 7);
+      const confBar = (P.CONF_FLOOR !== undefined ? P.CONF_FLOOR : 0.55);
+      const minDay = (P.MIN_DAY_CHG_PCT !== undefined ? P.MIN_DAY_CHG_PCT : 0.5);
+      const chase = (P.CHASE_CAP_PCT !== undefined ? P.CHASE_CAP_PCT : 3.5);
       const knife = (P.KNIFE_FLOOR_PCT !== undefined ? P.KNIFE_FLOOR_PCT : -9);
       const yMax = Math.max(chase + 1, ...pts.map(p => (p.day_chg_pct || 0) + 1));
       const yMin = Math.min(knife - 1, ...pts.map(p => (p.day_chg_pct || 0) - 1));
       const X = (v) => PAD + Math.max(0, Math.min(1, v)) * (W - 2 * PAD);
       const Y = (v) => H - PAD - ((v - yMin) / ((yMax - yMin) || 1)) * (H - 2 * PAD);
-      const xBar = X(confBar), yChase = Y(chase), yKnife = Y(knife);
-      const colOf = {win: "#00e04b", loss: "#ff3b30", blocked: "#8a867a", open: "#ffb000"};
+      const xBar = X(confBar), yChase = Y(chase), yMinDay = Y(minDay), yKnife = Y(knife);
+      const colOf = {win: "#10b981", loss: "#ef4444", blocked: "#64748b", open: "#f59e0b"};
       const dots = pts.map(p => {
-        const c = colOf[p.outcome] || "#8a867a";
-        return '<circle cx="' + X(p.conf).toFixed(1) + '" cy="' + Y(p.day_chg_pct || 0).toFixed(1) + '" r="3.4" fill="' + c +
-          '" fill-opacity="0.8" stroke="#000" stroke-width="0.5"><title>' +
+        const c = colOf[p.outcome] || "#64748b";
+        return '<circle cx="' + X(p.conf).toFixed(1) + '" cy="' + Y(p.day_chg_pct || 0).toFixed(1) + '" r="3.8" fill="' + c +
+          '" fill-opacity="0.85" stroke="#0b0e14" stroke-width="0.8"><title>' +
           esc(p.inst + " " + (p.ts || "").slice(5, 16).replace("T", " ") + " · conf " + fmt(p.conf) + " · day " + sgn(p.day_chg_pct) + "% → " + p.outcome +
             (p.upc !== null && p.upc !== undefined ? " " + p.upc + "%" : "")) + "</title></circle>";
       }).join("");
       const counts = {win: 0, loss: 0, blocked: 0, open: 0};
       pts.forEach(p => { counts[p.outcome] = (counts[p.outcome] || 0) + 1; });
-      const legend = '<div style="display:flex;gap:14px;margin-top:4px;font-size:10px;flex-wrap:wrap">' +
-        '<span style="color:#00e04b">● WIN ' + counts.win + "</span>" +
-        '<span style="color:#ff3b30">● LOSS ' + counts.loss + "</span>" +
-        '<span style="color:#ffb000">● OPEN NOW ' + counts.open + "</span>" +
-        '<span style="color:#8a867a">● BLOCKED BY ENGINE ' + counts.blocked + "</span>" +
-        '<span class="dim" style="margin-left:auto">HOVER A DOT FOR THE CALL DETAILS</span></div>';
+      const legend = '<div style="display:flex;gap:16px;margin-top:8px;font-size:11.5px;flex-wrap:wrap">' +
+        '<span style="color:#10b981">● Win ' + counts.win + "</span>" +
+        '<span style="color:#ef4444">● Loss ' + counts.loss + "</span>" +
+        '<span style="color:#f59e0b">● Open ' + counts.open + "</span>" +
+        '<span style="color:#64748b">● Blocked by code ' + counts.blocked + "</span>" +
+        '<span class="dim" style="margin-left:auto">Hover any dot for call details</span></div>';
       $("scatter-body").innerHTML =
-        '<svg viewBox="0 0 ' + W + " " + H + '" style="width:100%;height:190px;display:block">' +
-        '<line x1="' + PAD + '" y1="' + (H - PAD) + '" x2="' + (W - PAD) + '" y2="' + (H - PAD) + '" stroke="#241f10"/>' +
-        '<line x1="' + PAD + '" y1="' + PAD / 2 + '" x2="' + PAD + '" y2="' + (H - PAD) + '" stroke="#241f10"/>' +
-        '<line x1="' + xBar.toFixed(1) + '" y1="' + (PAD / 2) + '" x2="' + xBar.toFixed(1) + '" y2="' + (H - PAD) + '" stroke="#a8760a" stroke-dasharray="4,3"/>' +
-        '<line x1="' + PAD + '" y1="' + yChase.toFixed(1) + '" x2="' + (W - PAD) + '" y2="' + yChase.toFixed(1) + '" stroke="#7a231c" stroke-dasharray="4,3"/>' +
-        '<line x1="' + PAD + '" y1="' + yKnife.toFixed(1) + '" x2="' + (W - PAD) + '" y2="' + yKnife.toFixed(1) + '" stroke="#7a231c" stroke-dasharray="4,3"/>' +
-        '<text x="' + (xBar + 4).toFixed(0) + '" y="' + (PAD / 2 + 8) + '" fill="#a8760a" font-size="9" font-family="monospace">CONF FLOOR ' + fmt(confBar, 2) + ' →</text>' +
-        '<text x="' + (W - PAD - 4) + '" y="' + (yChase - 4).toFixed(0) + '" fill="#8a867a" font-size="9" text-anchor="end" font-family="monospace">CHASE CAP +' + fmt(chase, 1) + '%</text>' +
-        '<text x="' + (W - PAD - 4) + '" y="' + (yKnife - 4).toFixed(0) + '" fill="#8a867a" font-size="9" text-anchor="end" font-family="monospace">KNIFE FLOOR ' + fmt(knife, 1) + '%</text>' +
-        '<text x="' + (W - PAD) + '" y="' + (H - 8) + '" fill="#8a867a" font-size="9" text-anchor="end" font-family="monospace">HALOGEN CONFIDENCE →</text>' +
-        '<text x="10" y="' + (PAD / 2 + 8) + '" fill="#8a867a" font-size="9" font-family="monospace" transform="rotate(-90 10,' + (PAD / 2 + 8) + ')">DAY MOVE % ↑</text>' +
+        '<svg viewBox="0 0 ' + W + " " + H + '" style="width:100%;height:200px;display:block">' +
+        '<rect x="' + xBar.toFixed(1) + '" y="' + yChase.toFixed(1) + '" width="' + (W - PAD - xBar).toFixed(1) + '" height="' + Math.max(0, yMinDay - yChase).toFixed(1) + '" fill="rgba(16,185,129,0.06)"/>' +
+        '<line x1="' + PAD + '" y1="' + (H - PAD) + '" x2="' + (W - PAD) + '" y2="' + (H - PAD) + '" stroke="#202938"/>' +
+        '<line x1="' + PAD + '" y1="' + PAD / 2 + '" x2="' + PAD + '" y2="' + (H - PAD) + '" stroke="#202938"/>' +
+        '<line x1="' + xBar.toFixed(1) + '" y1="' + (PAD / 2) + '" x2="' + xBar.toFixed(1) + '" y2="' + (H - PAD) + '" stroke="#f59e0b" stroke-dasharray="4,3"/>' +
+        '<line x1="' + PAD + '" y1="' + yChase.toFixed(1) + '" x2="' + (W - PAD) + '" y2="' + yChase.toFixed(1) + '" stroke="#38bdf8" stroke-dasharray="4,3" stroke-opacity="0.6"/>' +
+        '<line x1="' + PAD + '" y1="' + yMinDay.toFixed(1) + '" x2="' + (W - PAD) + '" y2="' + yMinDay.toFixed(1) + '" stroke="#10b981" stroke-dasharray="4,3" stroke-opacity="0.6"/>' +
+        '<line x1="' + PAD + '" y1="' + yKnife.toFixed(1) + '" x2="' + (W - PAD) + '" y2="' + yKnife.toFixed(1) + '" stroke="#ef4444" stroke-dasharray="4,3" stroke-opacity="0.4"/>' +
+        '<text x="' + (xBar + 5).toFixed(0) + '" y="' + (PAD / 2 + 10) + '" fill="#f59e0b" font-size="10" font-family="monospace">Conf ≥ ' + fmt(confBar, 2) + '</text>' +
+        '<text x="' + (W - PAD - 4) + '" y="' + (yChase - 4).toFixed(0) + '" fill="#38bdf8" font-size="9.5" text-anchor="end" font-family="monospace">Chase cap +' + fmt(chase, 1) + '%</text>' +
+        '<text x="' + (W - PAD - 4) + '" y="' + (yMinDay + 11).toFixed(0) + '" fill="#10b981" font-size="9.5" text-anchor="end" font-family="monospace">Min tape +' + fmt(minDay, 1) + '%</text>' +
+        '<text x="' + (W - PAD) + '" y="' + (H - 8) + '" fill="#7b889c" font-size="9.5" text-anchor="end" font-family="monospace">Halogen Confidence →</text>' +
+        '<text x="10" y="' + (PAD / 2 + 8) + '" fill="#7b889c" font-size="9.5" font-family="monospace" transform="rotate(-90 10,' + (PAD / 2 + 8) + ')">Day Move % ↑</text>' +
         dots + "</svg>" + legend +
-        '<div class="dim" style="margin-top:3px;font-size:9.5px">RIGHT OF THE CONF FLOOR = CALLS THE MODEL BACKED STRONGLY. GREY DOTS = THE MODEL WANTED IN BUT THE CODE GATES (CONF, IMPACT, CHASE, SLOTS) SAID NO — THE MODEL IS AN ADVISOR, THE CODE IS THE RISK MANAGER.</div>';
+        '<div class="table-note">Shaded green zone = active v14.0 entry band (conf ≥ ' + fmt(confBar, 2) + ', day move +' + fmt(minDay, 1) + '% to +' + fmt(chase, 1) + '%). Grey dots were rejected by code gates.</div>';
       return;
     }
     const pts = (D.scatter || []).filter(p => p.noul !== null && p.noul !== undefined);
@@ -655,12 +614,13 @@
   function renderExits(D) {
     const rows = (D.stats || {}).by_exit || [];
     const sym = liveCcy(D) === "USD" ? "$" : "€";
+    const P = D.params || {};
     const mx = Math.max(0.5, Math.max.apply(null, rows.map(r => Math.abs(r.net_eur)).concat([0.5])));
     $("exits-body").innerHTML =
-      rows.map(r => abar(r.cat, r.net_eur, mx, sgn(r.net_eur) + sym + " ·" + r.n + "×", r.net_eur >= 0 ? "g" : "r")).join("") +
-      '<div class="dim" style="margin-top:5px">' + (((D.perp || {}).strategy) === "news"
-        ? "NO HUMAN CLICKS SELL. THE ENGINE MANAGES TP/SL ITSELF (fractional orders cannot carry server-side brackets): IT POLLS EVERY 5M AND EXITS AT THE TARGET, THE STOP OR THE 48H TIME LIMIT. EXITS DEFER TO THE NEXT OPEN WHEN THE MARKET IS CLOSED."
-        : "NO HUMAN CLICKS SELL. TP/SL LIVE AS OCO ORDERS ON THE EXCHANGE; THE HWM TRAILING STOP RE-ARMS ITSELF (move_order_stop). IF THIS SERVER DIES MID-TRADE, THE EXCHANGE STILL CLOSES THE POSITION.") + "</div>";
+      rows.map(r => abar(r.cat, r.net_eur, mx, sgnMoney(r.net_eur, sym) + " · " + r.n + "×", r.net_eur >= 0 ? "g" : "r")).join("") +
+      '<div class="table-note">' + (((D.perp || {}).strategy) === "news"
+        ? "Code-managed exits (fractional orders cannot carry broker brackets): 60s exit poll when open checks ATR TP/SL, trailing stop, " + fmt(P.MAX_HOLD_H || 6, 0) + "h time limit, and dynamic flat-by-close."
+        : "Server-side OCO TP/SL + HWM trailing stop.") + "</div>";
   }
 
   /* ---------- hours ---------- */
@@ -668,11 +628,11 @@
     const rows = (D.stats || {}).by_hour || [];
     const sym = liveCcy(D) === "USD" ? "$" : "€";
     const active = rows.filter(r => r.n);
-    if (!active.length) { $("hours-body").textContent = "NO CLOSED TRADES YET"; return; }
-    const mx = Math.max(0.5, Math.max.apply(null, rows.map(r => Math.abs(r.net_eur)).concat([0.5])));
+    if (!active.length) { $("hours-body").textContent = "No closed trades yet"; return; }
+    const mx = Math.max(0.5, Math.max.apply(null, active.map(r => Math.abs(r.net_eur)).concat([0.5])));
     $("hours-body").innerHTML =
-      rows.map(r => abar(String(r.h).padStart(2, "0") + "H", r.net_eur, mx,
-        r.n ? sgn(r.net_eur) + sym + "·" + r.n : "—", r.net_eur >= 0 ? "g" : (r.n ? "r" : "c"))).join("");
+      active.map(r => abar(String(r.h).padStart(2, "0") + ":00 UTC", r.net_eur, mx,
+        sgnMoney(r.net_eur, sym) + " · " + r.n + "×", r.net_eur >= 0 ? "g" : "r")).join("");
   }
 
   /* ---------- per instrument ---------- */
@@ -682,11 +642,11 @@
     const mx = Math.max(0.5, Math.max.apply(null, rows.map(r => Math.abs(r.net_eur)).concat([0.5])));
     $("inst-body").innerHTML =
       rows.map(r => abar(r.inst.replace("-EUR", "").replace("-USD_UM_XPERP", "").replace(/-\d{6}$/, ""), r.net_eur, mx,
-        sgn(r.net_eur) + sym + " ·" + r.trades + "× " + Math.round(100 * r.wins / r.trades) + "%W",
+        sgnMoney(r.net_eur, sym) + " · " + r.trades + "× (" + Math.round(100 * r.wins / r.trades) + "%)",
         r.net_eur >= 0 ? "g" : "r")).join("") +
-      '<div class="dim" style="margin-top:4px">' + (((D.perp || {}).strategy) === "news"
-        ? "THE UNIVERSE IS A FIXED " + ((D.perp || {}).universe || []).length + "-NAME US-STOCK LIST PARSED FROM THE ENGINE SOURCE — FRESH NEWS, NOT LIQUIDITY RANKING, PICKS THE CANDIDATES."
-        : "THE UNIVERSE IS DYNAMIC — THE ENGINE TRADES WHATEVER PASSES LIQUIDITY, MOMENTUM AND DEPTH THIS WEEK, NOT A FIXED LIST.") + "</div>";
+      '<div class="table-note">' + (((D.perp || {}).strategy) === "news"
+        ? "Fixed " + ((D.perp || {}).universe || []).length + "-stock US universe parsed from engine source."
+        : "Dynamic universe.") + "</div>";
   }
 
   /* ---------- universe ---------- */
@@ -842,98 +802,62 @@
 
   function renderStocksBook(D) {
     const P = D.perp || {};
-    const s = P.stats || {};
     const j = P.last_jev || {};
     const jChoice = (j.choice || "—");
     const jBuy = /^buy_/.test(jChoice);
-    const jCls = jBuy ? "pos" : "dim";
-    const mkt = P.market_open === false ? " · MARKET CLOSED" : "";
     let html = '<div class="perp-grid">';
-    // --- KPI strip ---
-    html += '<div class="perp-kpis">' +
-      '<div class="pk"><span class="pkl">EQUITY</span><span class="pkv w">$' + fmt(P.usdc_equity) + '</span><span class="pks">USD cash · no leverage</span></div>' +
-      '<div class="pk"><span class="pkl">REALIZED</span><span class="pkv ' + cls(s.net_all_pct) + '">' + sgn(s.net_all_pct) + '%</span><span class="pks">' + (s.trades_all || 0) + ' closed' + (s.capital_usd ? '' : ' · capital base pending cutover') + '</span></div>' +
-      '<div class="pk"><span class="pkl">WIN RATE</span><span class="pkv w">' + fmt(s.win_rate_pct, 0) + '%</span><span class="pks">' + (s.longs || 0) + ' long trades</span></div>' +
-      '<div class="pk"><span class="pkl">LAST CALL</span><span class="pkv ' + jCls + '">' + (jBuy ? "BUY " + esc(jChoice.replace(/^buy_/, "").toUpperCase()) : "FLAT") + '</span><span class="pks">conf ' + fmt(j.conf) + (j.impact ? ' · impact ' + esc(j.impact) : '') + '</span></div>' +
-      '<div class="pk"><span class="pkl">STATUS</span><span class="pkv ' + (P.halted ? "neg" : (P.dry ? "am" : "pos")) + '">' + (P.halted ? "HALTED" : (P.breaked ? "BREAKER" : (P.dry ? "DRY RUN" : "LIVE"))) + '</span><span class="pks">long-only · 5m cycle' + mkt + '</span></div>' +
-      '</div>';
-    // --- halogen news call ---
-    if (j.ts) {
-      const dirLbl = jBuy ? "▲ BUY" : "— NO-TRADE";
-      const dirCls = jBuy ? "long-tag" : "dim";
-      html += '<div class="perp-sec"><div class="perp-h">HALOGEN NEWS CALL · ' + esc(mmdd_hhmm(j.ts)) + ' UTC</div>';
-      html += '<div class="perp-decision">DECISION <span class="' + dirCls + '" style="font-size:13px">' + dirLbl + '</span> ' +
-        esc(j.chosen_inst || "") +
-        ' <span class="dim">· conf ' + fmt(j.conf) + (j.impact ? ' · impact ' + esc(j.impact) : '') +
-        (j.day_chg_pct !== undefined && j.day_chg_pct !== null ? ' · day ' + sgn(j.day_chg_pct) + '%' : '') +
-        ' · budget $' + fmt(j.budget_usd) + ' · ' + ((j.tokens || {}).in || "?") + '/' + ((j.tokens || {}).out || "?") + ' tok</span></div>';
-      if (j.headline) {
-        html += '<div class="news-item" style="margin-top:5px"><span class="src">[HEADLINE]</span>' + esc(j.headline) + '</div>';
-      }
-      if (j.rationale) {
-        html += '<div class="dim" style="font-size:10px;margin-top:3px">MODEL RATIONALE: ' + esc(j.rationale) + '</div>';
-      }
-      // confidence bar vs the engine's parsed floor
-      const cf = ((j.criteria || {}).conf_floor !== undefined) ? j.criteria.conf_floor : (D.params || {}).CONF_FLOOR;
-      if (j.conf !== undefined && j.conf !== null) {
-        html += '<div class="twoway"><div class="tw-row' + (jBuy ? " chosen" : "") + '">' +
-          '<div class="tw-name">' + esc((j.chosen_inst || jChoice.replace(/^buy_/, "")).toUpperCase()) + '</div>' +
-          '<div class="tw-bar"><span class="tw-long" style="width:' + (Math.max(0, Math.min(1, j.conf)) * 100).toFixed(1) + '%"></span>' +
-          '<span class="tw-no" style="width:' + (Math.max(0, 1 - j.conf) * 100).toFixed(1) + '%"></span></div>' +
-          '<div class="tw-nums"><span class="long-tag">' + (j.conf * 100).toFixed(0) + '% CONF</span></div>' +
-          '<div class="tw-noul">floor ' + fmt(cf, 2) + '</div></div></div>';
-        html += '<div class="dim" style="font-size:9px;margin-top:3px">BAR = HALOGEN CONFIDENCE (green) vs REMAINING DOUBT (grey) · the code gate fires only at conf ≥ floor AND impact ≥ medium · long-only — bad news is not tradable here</div>';
-      }
-      html += '</div>';
-    }
-    // --- open positions ---
+    // --- open positions (primary focus — KPIs already live in Hero) ---
     const ps = P.positions || [];
-    html += '<div class="perp-sec"><div class="perp-h">OPEN POSITIONS</div>';
+    html += '<div class="perp-sec"><div class="perp-h">Open Positions (' + ps.length + ' / ' + ((D.params || {}).MAX_OPEN || 3) + ')</div>';
     if (!ps.length) {
-      html += '<div class="dim perp-flat">FLAT — SCANNING ' + (P.universe || []).length + ' US STOCKS FOR FRESH NEWS CATALYSTS EVERY CYCLE. COMMISSION-FREE · REGULAR HOURS ONLY (09:30–16:00 ET) · FLAT IS A POSITION.</div>';
+      html += '<div class="perp-flat"><strong>Flat — 100% USD cash.</strong> Scanning ' +
+        ((P.universe || []).length || 60) + ' US equities every 5m during regular hours (09:45 ET settle → flat ≤10m before close). Exits poll every 60s whenever a position is open.</div>';
     } else {
-      html += "<table><tr><th>SIDE</th><th>SYMBOL</th><th>ENTRY</th><th>LAST</th><th>UPNL%</th><th>NOTIONAL</th><th>TP%</th><th>SL%</th><th>OPENED</th><th>PROTECTION</th></tr>";
+      html += "<table><tr><th>Symbol</th><th>Entry</th><th>Last</th><th>uPnL</th><th>Size</th><th>TP / SL</th></tr>";
       html += ps.map(p => {
         const b = p.bracket || {};
         return "<tr class='row-long'>" +
-          "<td><span class='long-tag'>▲ LONG</span></td>" +
-          "<td class='sym'>" + esc(p.inst || "") + "</td>" +
-          "<td>" + fmt(p.entry_ref, 2) + "</td>" +
-          "<td>" + fmt(p.last, 2) + "</td>" +
+          "<td class='sym'><span class='long-tag'>▲</span> " + esc(p.inst || "") + "</td>" +
+          "<td>$" + fmt(p.entry_ref, 2) + "</td>" +
+          "<td>$" + fmt(p.last, 2) + "</td>" +
           "<td class='" + cls(p.upc) + "'>" + sgn(p.upc) + "%</td>" +
           "<td>$" + fmt(p.notional_usd) + "</td>" +
-          "<td class='cy'>+" + fmt(b.tp_pct, 2) + "</td><td class='neg'>−" + fmt(b.sl_pct, 2) + "</td>" +
-          "<td>" + (p.opened_ts ? esc(mmdd_hhmm(p.opened_ts)).slice(6) : "—") + "</td>" +
-          "<td><span class='am'>ENGINE TP/SL</span></td></tr>" +
-          (p.news_headline ? "<tr><td colspan='10' style='text-align:left;padding-left:12px'><span class='dim'>CATALYST: " + esc(p.news_headline) +
-            (p.jev_conf !== undefined && p.jev_conf !== null ? " · conf " + fmt(p.jev_conf, 2) : "") +
-            " · qty " + fmt(p.contracts, 4) + " shares</span></td></tr>" : "");
+          "<td><span class='cy'>+" + fmt(b.tp_pct, 2) + "%</span> / <span class='neg'>−" + fmt(b.sl_pct, 2) + "%</span></td></tr>" +
+          (p.news_headline ? "<tr><td colspan='6' class='reason-cell' style='padding-left:14px'>Catalyst: " + esc(p.news_headline) +
+            (p.jev_conf !== undefined && p.jev_conf !== null ? " · conf " + fmt(p.jev_conf, 2) : "") + "</td></tr>" : "");
       }).join("") + "</table>";
     }
     html += '</div>';
-    // --- recent closed ---
-    const tr = P.trades || [];
-    html += '<div class="perp-sec"><div class="perp-h">RECENT CLOSED</div>';
-    if (!tr.length) html += '<div class="dim">AWAITING FIRST CLOSED STOCK TRADE…</div>';
-    else html += "<table><tr><th>SIDE</th><th>SYMBOL</th><th>MOVE</th><th>NET%</th><th>REASON</th><th>CLOSED</th></tr>" +
-      tr.slice(0, 8).map(t =>
-        "<tr class='row-long'><td><span class='long-tag'>▲ LONG</span></td>" +
-        "<td class='sym'>" + esc(t.inst || "") + "</td>" +
-        "<td class='" + cls(t.upc) + "'>" + sgn(t.upc) + "%</td>" +
-        "<td class='" + cls(t.net_pct) + "'>" + sgn(t.net_pct) + "%</td>" +
-        "<td class='dim'>" + esc((t.reason || "").slice(0, 30)) + "</td>" +
-        "<td class='dim'>" + esc(mmdd_hhmm(t.close_ts)) + "</td></tr>").join("") + "</table>";
+    // --- latest halogen news decision ---
+    if (j.ts) {
+      const symTag = esc((j.chosen_inst || jChoice.replace(/^buy_/, "")).toUpperCase());
+      html += '<div class="perp-sec"><div class="perp-h">Latest Model Call · ' + esc(mmdd_hhmm(j.ts)) + ' UTC</div>';
+      html += '<div class="perp-decision">' +
+        '<span class="call-pill ' + (jBuy ? "buy" : "flat") + '">' + (jBuy ? "▲ BUY " + symTag : "NO-TRADE") + '</span>' +
+        '<span class="call-meta">conf ' + fmt(j.conf) + (j.impact ? ' · impact ' + esc(j.impact) : '') +
+        (j.day_chg_pct !== undefined && j.day_chg_pct !== null ? ' · day ' + sgn(j.day_chg_pct) + '%' : '') +
+        ' · $' + fmt(j.budget_usd) + ' leg</span></div>';
+      if (j.headline) {
+        html += '<div class="headline-box"><span class="src">NEWS</span>' + esc(j.headline) + '</div>';
+      }
+      if (j.rationale) {
+        html += '<div class="rationale-txt">' + esc(j.rationale) + '</div>';
+      }
+      const cf = ((j.criteria || {}).conf_floor !== undefined) ? j.criteria.conf_floor : ((D.params || {}).CONF_FLOOR || 0.55);
+      if (j.conf !== undefined && j.conf !== null) {
+        html += '<div class="twoway"><div class="tw-row">' +
+          '<div class="tw-name">' + (symTag || "CALL") + '</div>' +
+          '<div class="tw-bar"><span class="tw-long" style="width:' + (Math.max(0, Math.min(1, j.conf)) * 100).toFixed(1) + '%"></span>' +
+          '<span class="tw-no" style="width:' + (Math.max(0, 1 - j.conf) * 100).toFixed(1) + '%"></span></div>' +
+          '<div class="tw-nums"><span class="long-tag">' + (j.conf * 100).toFixed(0) + '% conf</span></div>' +
+          '<div class="tw-noul">min ' + fmt(cf, 2) + '</div></div></div>';
+      }
+      html += '</div>';
+    }
     html += '</div>';
-    // --- universe strip ---
-    html += '<div class="perp-sec"><div class="perp-h">SCANNED UNIVERSE</div><div class="dim" style="font-size:10px">' +
-      (P.universe || []).map(u => esc(u)).join(" · ") +
-      '</div></div>';
-    html += '</div>';
-    $("perp-body").innerHTML = html;
+    if ($("perp-body")) $("perp-body").innerHTML = html;
     const mEl = $("perp-meta");
-    if (mEl) mEl.textContent = "Alpaca US equities · $" + fmt(P.usdc_equity) + " USD · long-only · commission-free · regular hours 09:30–16:00 ET";
-    const h2 = document.querySelector("#p-perp h2");
-    if (h2 && h2.firstChild) h2.firstChild.textContent = "US STOCKS — THE LIVE BOOK (LONG-ONLY, USD) ";
+    if (mEl) mEl.textContent = "Alpaca US equities · long-only · " + (P.market_open === false ? "market closed" : "regular hours");
   }
 
   /* ---------- retired OKX X-Perps panel (legacy shape, frozen history) ---------- */
@@ -1123,6 +1047,7 @@
 
   /* ---------- macro ---------- */
   function renderMacro(D) {
+    if (!$("macro-body")) return;
     const m = D.macro || {};
     // Source-honest publishing: the stocks news book decides on company
     // headlines and injects no econ calendar; the retired OKX books' macro
@@ -1200,27 +1125,29 @@
     const sym = liveCcy(D) === "USD" ? "$" : "€";
     const twoWay = spotRetired(D) && ((D.perp || {}).strategy !== "news");
     const isNews = ((D.perp || {}).strategy) === "news";
-    const rows = (D.trades || []).map(t => {
-      // direction tag: only meaningful for the two-way perp book
+    const trades = D.trades || [];
+    if ($("trades-meta")) {
+      $("trades-meta").textContent = trades.length + " shown · " + ((D.stats || {}).trades_all || trades.length) + " total";
+    }
+    const rows = trades.map(t => {
       const sd = (t.side === "short") ? " <span class='short-tag'>▼</span>"
         : (t.side === "long") ? " <span class='long-tag'>▲</span>" : "";
       const nm = String(t.inst || "").replace("-USD_UM_XPERP", "").replace(/-\d{6}$/, "");
       return "<tr class='trade-row" + (t.tid === OPEN_TID ? " sel" : "") + "' data-tid='" + esc(t.tid) + "'" +
       (t.debrief ? " title='" + esc(t.debrief) + "'" : "") +
       "><td class='dim'>" + esc(mmdd_hhmm(t.close_ts)) + "</td>" +
-      "<td class='sym'>" + esc(nm) + sd + (t.debrief ? " <span style='color:var(--cyan);font-size:8px'>◈LLM</span>" : "") + "</td>" +
+      "<td class='sym'>" + esc(nm) + sd + (t.debrief ? "<span class='debrief-dot'>AI</span>" : "") + "</td>" +
       "<td>" + sym + fmt(t.stake_eur, 2) + "</td>" +
       "<td class='" + cls(t.upc) + "'>" + sgn(t.upc) + "%</td>" +
-      "<td class='" + cls(t.net_eur) + "'>" + sgn(t.net_eur) + "</td>" +
-      "<td class='dim'>−" + fmt(t.fees_eur, 2) + "</td>" +
+      "<td class='" + cls(t.net_eur) + "'>" + sgnMoney(t.net_eur, sym) + "</td>" +
       "<td>" + fmt(t.age_min, 0) + "m</td>" +
-      "<td class='dim' style='text-align:left'>" + esc(t.reason) + "</td>" +
-      "<td class='cy' style='font-size:9px'>REPLAY ▸</td></tr>";
+      "<td class='reason-cell'>" + esc(t.reason) + "</td>" +
+      "<td><span class='replay-btn'>Replay →</span></td></tr>";
     }).join("");
-    $("trades-body").innerHTML = ((D.trades || []).length ? "" :
-      '<div class="dim" style="margin-bottom:4px">NO CLOSED TRADES YET — THE LEDGER STARTS WITH THE FIRST FILL. EVERY ROW WILL LINK TO A FULL DECISION REPLAY.</div>') +
-      "<table><tr><th>CLOSED UTC</th><th>" + (isNews ? "SYMBOL" : "PAIR") + "</th><th>" + (twoWay || isNews ? "NOTIONAL" : "STAKE") + "</th><th>MOVE</th><th>NET " + sym + "</th><th>FEES</th><th>HELD</th><th>EXIT</th><th></th></tr>" + rows +
-      "</table><div class='dim' style='margin-top:3px;font-size:9.5px'>▸ CLICK ANY ROW — FULL DECISION REPLAY: THE EXACT STATE THE MODEL SAW, ITS VOTE, THE GATES, EVERY EVENT ENTRY→EXIT, PLUS AN LLM POST-MORTEM · <span style='color:var(--cyan)'>◈LLM</span> = DEBRIEF READY (HOVER)</div>";
+    $("trades-body").innerHTML = (trades.length ? "" :
+      '<div class="dim" style="margin-bottom:8px">No closed trades yet — the ledger starts with the first fill.</div>') +
+      "<table><tr><th>Closed UTC</th><th>" + (isNews ? "Symbol" : "Pair") + "</th><th>" + (twoWay || isNews ? "Notional" : "Stake") + "</th><th>Move</th><th>Net " + sym + "</th><th>Held</th><th style='text-align:left'>Exit Reason</th><th></th></tr>" + rows +
+      "</table><div class='table-note'>Click any row to open the full candlestick &amp; decision replay (headline, model vote, gates, timeline, and post-mortem).</div>";
     document.querySelectorAll(".trade-row").forEach(tr => {
       tr.onclick = () => openDossier(tr.getAttribute("data-tid"));
     });
@@ -1228,6 +1155,7 @@
 
   /* ---------- daily ---------- */
   function renderDaily(D) {
+    const sym = liveCcy(D) === "USD" ? "$" : "€";
     const days = (D.stats || {}).days || [];
     const maxAbs = Math.max(0.5, Math.max.apply(null, days.map(d => Math.abs(d.net_eur)).concat([0.5])));
     const rows = days.map(d => {
@@ -1236,14 +1164,12 @@
       return '<div class="dbar-row"><div class="dbar-date">' + esc(d.date.slice(5)) + '</div>' +
         '<div class="dbar-track"><div class="dbar-zero"></div>' +
         '<div class="dbar-fill ' + (g ? "g" : "r") + '" style="' + (g ? "left:50%;width:" + w : "right:50%;width:" + w) + '%"></div></div>' +
-        '<div class="dbar-val ' + cls(d.net_eur) + '">' + sgn(d.net_eur) + '</div>' +
+        '<div class="dbar-val ' + cls(d.net_eur) + '">' + sgnMoney(d.net_eur, sym) + '</div>' +
         '<div class="dbar-meta">' + d.trades + " trades · " + Math.round(100 * d.wins / Math.max(1, d.trades)) + "% win</div></div>";
     }).join("");
-    $("daily-body").innerHTML = rows || '<div class="dim">NO CLOSED DAYS YET</div>';
-    // Heading carries the LIVE book's currency (was hardcoded "(EUR)" while the
-    // bars were already rendering the USD perp book).
+    $("daily-body").innerHTML = rows || '<div class="dim">No closed sessions yet</div>';
     const dh = document.getElementById("daily-h");
-    if (dh) dh.textContent = "DAILY NET P&L (" + (liveCcy(D) === "USD" ? "USD" : "EUR") + ")";
+    if (dh) dh.textContent = "Daily Net P&L (" + (liveCcy(D) === "USD" ? "USD" : "EUR") + ")";
   }
 
   /* ---------- model stack ---------- */
@@ -1454,19 +1380,16 @@
     TITLE_FLASH = { text: txt, until: Date.now() + 15000 };
   }
   function renderSession(D) {
+    const el = $("session-body");
+    if (!el) return;
     const mins = Math.max(0, Math.round((Date.now() - ARRIVED) / 60000));
-    const bump = (n, cls_) => n ? '<b class="' + (cls_ || "hot") + ' sess-bump">' + n + "</b>" : "<b>" + n + "</b>";
-    $("session-body").innerHTML =
-      '<span class="sess-live"><span class="dot"></span>WATCHING LIVE</span>' +
-      '<span class="sess-cell">YOU ARRIVED <b>' + mins + '</b> MIN AGO — SINCE THEN THE ENGINE RAN:</span>' +
-      '<span class="sess-cell">' + bump(SESS.events, "") + " NEW EVENTS</span>" +
-      '<span class="sess-cell">' + bump(SESS.jevs, "") + " MODEL CALLS</span>" +
-      '<span class="sess-cell">' + bump(SESS.rejects, "") + " GATE REJECTS</span>" +
-      '<span class="sess-cell">' + bump(SESS.opens, "g") + " ENTRIES</span>" +
-      '<span class="sess-cell">' + bump(SESS.closes, "r") + " EXITS</span>" +
-      '<span class="sess-note">' + (SESS.lastOpen || SESS.lastClose
-        ? esc((SESS.lastClose || SESS.lastOpen).slice(0, 72))
-        : "ENGINE CYCLES EVERY " + (D.engine.cycle_s / 60) + "M — LEAVE THIS TAB OPEN AND WATCH IT WORK · NOTHING HERE IS STAGED") + "</span>";
+    const bump = (n, cls_) => n ? '<b class="' + (cls_ || "hot") + '">' + n + "</b>" : "<b>" + n + "</b>";
+    el.innerHTML =
+      '<span class="sess-live"><span class="dot"></span>Live session (' + mins + 'm)</span>' +
+      '<span class="sess-cell">' + bump(SESS.events, "") + "events</span>" +
+      '<span class="sess-cell">' + bump(SESS.jevs, "") + "model calls</span>" +
+      '<span class="sess-cell">' + bump(SESS.opens, "g") + "entries</span>" +
+      '<span class="sess-cell">' + bump(SESS.closes, "r") + "exits</span>";
   }
 
   function renderTape(D) {
@@ -1589,7 +1512,7 @@
     cnd.forEach(c => {
       const [ts, o, h, l, cl] = c;
       const up = cl >= o;
-      const col = up ? "#00b33c" : "#d63a2f";
+      const col = up ? "#10b981" : "#ef4444";
       const x = X(ts + 150000);
       bodies += '<line x1="' + x.toFixed(1) + '" y1="' + Y(h).toFixed(1) + '" x2="' + x.toFixed(1) + '" y2="' + Y(l).toFixed(1) + '" stroke="' + col + '" stroke-width="1"/>';
       const yO = Y(o), yC = Y(cl);
@@ -1600,8 +1523,8 @@
     let axis = "";
     for (let i = 0; i <= 4; i++) {
       const p = bot + (top - bot) * i / 4;
-      axis += '<line x1="' + PAD + '" y1="' + Y(p).toFixed(1) + '" x2="' + (W - PADR) + '" y2="' + Y(p).toFixed(1) + '" stroke="#1a1608" stroke-width="0.6"/>' +
-        '<text x="' + (W - PADR + 5) + '" y="' + (Y(p) + 3).toFixed(1) + '" fill="#8a867a" font-size="9" font-family="monospace">' + p.toPrecision(5) + "</text>";
+      axis += '<line x1="' + PAD + '" y1="' + Y(p).toFixed(1) + '" x2="' + (W - PADR) + '" y2="' + Y(p).toFixed(1) + '" stroke="#1f2735" stroke-width="0.7"/>' +
+        '<text x="' + (W - PADR + 5) + '" y="' + (Y(p) + 3).toFixed(1) + '" fill="#7b889c" font-size="9" font-family="monospace">' + p.toPrecision(5) + "</text>";
     }
     // time axis (every ~6th candle)
     let taxis = "";
@@ -1617,14 +1540,16 @@
     let marks = "";
     if (entryPx && tO >= ts0 - 3e5 && tO <= ts1 + 3e5) {
       const x = X(Math.max(ts0, Math.min(ts1, tO)));
-      marks += '<line x1="' + x.toFixed(1) + '" y1="' + (PAD / 2) + '" x2="' + x.toFixed(1) + '" y2="' + (H - PAD) + '" stroke="#ffb000" stroke-dasharray="2,2" stroke-width="1"/>';
-      marks += '<text x="' + (x + 3).toFixed(1) + '" y="' + (PAD / 2 + 8) + '" fill="#ffb000" font-size="9" font-family="monospace">▲ ENTRY ' + entryPx + "</text>";
+      const flip = x > W - PADR - 110;
+      marks += '<line x1="' + x.toFixed(1) + '" y1="' + (PAD / 2) + '" x2="' + x.toFixed(1) + '" y2="' + (H - PAD) + '" stroke="#f59e0b" stroke-dasharray="2,2" stroke-width="1"/>';
+      marks += '<text x="' + (flip ? x - 4 : x + 4).toFixed(1) + '" y="' + (PAD / 2 + 8) + '" fill="#f59e0b" font-size="9" font-family="monospace"' + (flip ? ' text-anchor="end"' : "") + '>▲ ENTRY ' + entryPx + "</text>";
     }
     if (exitPx && tC >= ts0 - 3e5 && tC <= ts1 + 3e5) {
       const x = X(Math.max(ts0, Math.min(ts1, tC)));
-      const col = t.net_eur >= 0 ? "#00e04b" : "#ff3b30";
+      const col = t.net_eur >= 0 ? "#10b981" : "#ef4444";
+      const flip = x > W - PADR - 110;
       marks += '<line x1="' + x.toFixed(1) + '" y1="' + (PAD / 2) + '" x2="' + x.toFixed(1) + '" y2="' + (H - PAD) + '" stroke="' + col + '" stroke-dasharray="2,2" stroke-width="1"/>';
-      marks += '<text x="' + (x + 3).toFixed(1) + '" y="' + (PAD / 2 + 18) + '" fill="' + col + '" font-size="9" font-family="monospace">▼ EXIT ' + exitPx + "</text>";
+      marks += '<text x="' + (flip ? x - 4 : x + 4).toFixed(1) + '" y="' + (PAD / 2 + 19) + '" fill="' + col + '" font-size="9" font-family="monospace"' + (flip ? ' text-anchor="end"' : "") + '>▼ EXIT ' + exitPx + "</text>";
     }
     if (entryPx && b.tp_pct) {
       const tpPx = entryPx * (1 + b.tp_pct / 100), slPx = entryPx * (1 - b.sl_pct / 100);
@@ -1646,10 +1571,10 @@
         }
       }
     });
-    return '<div class="msec"><h3>0 · THE TAPE — 5M CANDLES, ENTRY→EXIT, BRACKET OVERLAY (YAHOO FINANCE FEED)</h3>' +
-      '<svg viewBox="0 0 ' + W + " " + H + '" style="width:100%;height:240px;display:block;background:#07070a;border:1px solid #1e1a0d">' +
+    return '<div class="msec"><h3>0 · Price Action — 5m Candles, Entry/Exit &amp; Bracket Levels</h3>' +
+      '<svg viewBox="0 0 ' + W + " " + H + '" style="width:100%;height:240px;display:block;background:#0a0d13;border:1px solid #202938;border-radius:6px">' +
       axis + taxis + bodies + marks + "</svg>" +
-      '<div class="dim" style="font-size:9.5px;margin-top:3px">▲/▼ DASHED = OUR FILLS · <span style="color:#29c9eb">CYAN</span> = TP LEVEL · <span style="color:#ff3b30">RED</span> = SL LEVEL · CANDLES ARE RAW YAHOO 5M OHLC</div></div>';
+      '<div class="table-note">Dashed vertical = fills · <span style="color:#38bdf8">Cyan</span> = TP · <span style="color:#ef4444">Red</span> = SL · 5m Yahoo Finance OHLC</div></div>';
   }
 
   function openDossier(tid) {
@@ -1692,7 +1617,7 @@
     const ccy = t.ccy || "USD";
     const sym = ccy === "USD" ? "$" : "€";
     const mon = (n) => money(n, ccy);
-    const isStocks = t.engine === "stocks";
+    const isStocks = t.engine === "stocks" || Boolean(dec.headline || ps.headline || (t.inst && !/-(EUR|USD_UM_XPERP|USDT|USDC)/.test(String(t.inst))));
     const head = '<div class="modal-head"><span class="mt">◈ ' + esc(t.inst) +
       (t.side ? " (" + String(t.side).toUpperCase() + ")" : "") + " — " + sgn(t.upc) + "% → " + mon(t.net_eur) +
       '</span><span class="ms">' + esc(mmdd_hhmm(t.open_ts)) + " → " + esc(mmdd_hhmm(t.close_ts)) + " UTC · HELD " +
@@ -1700,9 +1625,9 @@
       '</span><span class="modal-close">[X] CLOSE · ESC</span></div>';
 
     const verdict = '<div class="verdict-lg' + (t.net_eur > 0 ? "" : " block") + '">' +
-      (t.net_eur > 0 ? "▲ WINNER " : "▼ LOSER ") + sgn(t.net_eur) + sym + " NET OF FEES · " + sgn(t.upc) +
+      (t.net_eur > 0 ? "▲ WINNER " : "▼ LOSER ") + sgnMoney(t.net_eur, sym) + " NET OF FEES · " + sgn(t.upc) +
       "% MOVE · EXIT: " + esc(String(t.reason || "").toUpperCase()) + "</div>" +
-      (d.debrief ? '<div class="decision-line" style="margin:-6px 0 12px">▸ LLM POST-MORTEM (' + esc(LLM_NAME) + "): " + esc(d.debrief) + "</div>" : "");
+      (d.debrief ? '<div class="decision-line" style="margin:-6px 0 12px">LLM Post-Mortem (' + esc(LLM_NAME) + "): " + esc(d.debrief) + "</div>" : "");
 
     // probability-bar labels: spot emits buy_<base>; the two-way perp book emits
     // long_<base>/short_<base>. Stripping only "buy_" left perp bars reading
@@ -1823,9 +1748,9 @@
     const sec6 = '<div class="msec"><h3>6 · OUTCOME — LEDGER NUMBERS</h3><div class="mgrid">' +
       '<div class="mbox"><div class="mk">ENTRY</div><div class="mv w">' + fmt(t.entry_px, 5) + " @ " + esc(mmdd_hhmm(t.open_ts)) + "</div></div>" +
       '<div class="mbox"><div class="mk">EXIT</div><div class="mv w">' + fmt(t.exit_px, 5) + " @ " + esc(mmdd_hhmm(t.close_ts)) + "</div></div>" +
-      '<div class="mbox"><div class="mk">GROSS</div><div class="mv ' + cls(t.gross_eur) + '">' + sgn(t.gross_eur) + sym + "</div></div>" +
-      '<div class="mbox"><div class="mk">FEES</div><div class="mv r">−' + fmt(t.fees_eur, 2) + sym + "</div></div>" +
-      '<div class="mbox"><div class="mk">NET</div><div class="mv ' + cls(t.net_eur) + '">' + sgn(t.net_eur) + sym + "</div></div>" +
+      '<div class="mbox"><div class="mk">GROSS</div><div class="mv ' + cls(t.gross_eur) + '">' + sgnMoney(t.gross_eur, sym) + "</div></div>" +
+      '<div class="mbox"><div class="mk">FEES</div><div class="mv r">−' + sym + fmt(t.fees_eur, 2) + "</div></div>" +
+      '<div class="mbox"><div class="mk">NET</div><div class="mv ' + cls(t.net_eur) + '">' + sgnMoney(t.net_eur, sym) + "</div></div>" +
       '<div class="mbox"><div class="mk">HELD</div><div class="mv">' + fmt(t.age_min, 0) + " min</div></div>" +
       "</div>" + (dec.context ? '<div class="dim" style="font-size:9.5px;margin-top:8px">STRATEGY CONTEXT SENT TO THE MODEL (VERBATIM EXCERPT):</div><div class="ctx-prompt">' +
         esc(String(dec.context).slice(0, 1500)) + (String(dec.context || "").length > 1500 ? " […]" : "") + "</div>" : "") + "</div>";
@@ -1851,12 +1776,12 @@
       '<div class="kpis">' +
       k("TRADES CLOSED", r.trades_closed, "white", true) +
       k("WIN RATE", fmt(r.win_rate_pct, 1) + "%", "white", true) +
-      k("NET (ALL FEES)", sgn(r.net_usd) + " $", cls(r.net_usd), true) +
+      k("NET (ALL FEES)", sgnMoney(r.net_usd, "$"), cls(r.net_usd), true) +
       k("NET % OF CAPITAL", sgn(r.net_pct) + "%", cls(r.net_pct)) +
-      k("NET (CLOSE FEES ONLY)*", sgn(r.net_usd_approx) + " $", cls(r.net_usd_approx)) +
+      k("NET (CLOSE FEES ONLY)*", sgnMoney(r.net_usd_approx, "$"), cls(r.net_usd_approx)) +
       k("CAPITAL PUT IN", "$" + fmt(r.capital_usd, 2), "white") +
       k("LONG / SHORT", (r.longs || 0) + "L / " + (r.shorts || 0) + "S", "white") +
-      k("LONG NET / SHORT NET", sgn(r.long_net_usd) + " / " + sgn(r.short_net_usd) + " $", "white") +
+      k("LONG NET / SHORT NET", sgnMoney(r.long_net_usd, "$") + " / " + sgnMoney(r.short_net_usd, "$"), "white") +
       k("FEES (ENTRY+CLOSE)", "$" + fmt(r.fees_all_usd, 2), "red") +
       k("BEST / WORST", (r.best_trade ? esc(String(r.best_trade.inst).split("-")[0]) + " " + sgn(r.best_trade.upc) + "%" : "—") +
         " / " + (r.worst_trade ? esc(String(r.worst_trade.inst).split("-")[0]) + " " + sgn(r.worst_trade.upc) + "%" : "—"), "white") +
@@ -1869,11 +1794,11 @@
   function renderClock() {
     const n = new Date();
     const p = (x) => String(x).padStart(2, "0");
-    // Time only in the header; the date is in the tooltip and in the snapshot line.
-    // It re-renders every second and its date half never changes on screen.
-    $("clock").textContent = p(n.getUTCHours()) + ":" + p(n.getUTCMinutes()) + ":" +
-      p(n.getUTCSeconds()) + " UTC";
-    $("clock").title = n.toISOString().slice(0, 10) + " (UTC)";
+    if ($("clock")) {
+      $("clock").textContent = p(n.getUTCHours()) + ":" + p(n.getUTCMinutes()) + ":" +
+        p(n.getUTCSeconds()) + " UTC";
+      $("clock").title = n.toISOString().slice(0, 10) + " (UTC)";
+    }
     renderCountdown();
     // title: flash trades for 15s, then back to day P&L
     if (TITLE_FLASH) {
@@ -1954,62 +1879,36 @@
       .catch(() => { console.warn("data.json refresh failed"); });
   }
 
+  /* ---------- tabs ---------- */
+  const VALID_TABS = ["overview", "analytics", "engine", "history"];
+  function activateTab(name, pushHash) {
+    if (VALID_TABS.indexOf(name) < 0) name = "overview";
+    document.querySelectorAll(".tab-btn").forEach(btn => {
+      const on = btn.getAttribute("data-tab") === name;
+      btn.classList.toggle("active", on);
+      btn.setAttribute("aria-selected", on ? "true" : "false");
+    });
+    document.querySelectorAll(".tab-pane").forEach(pane => {
+      pane.classList.toggle("active", pane.id === "tab-" + name);
+    });
+    if (pushHash !== false && window.history && window.history.replaceState) {
+      window.history.replaceState(null, "", "#" + name);
+    }
+  }
+  function initTabs() {
+    document.querySelectorAll(".tab-btn").forEach(btn => {
+      btn.addEventListener("click", () => activateTab(btn.getAttribute("data-tab")));
+    });
+    const h = (window.location.hash || "").replace(/^#/, "");
+    activateTab(VALID_TABS.indexOf(h) >= 0 ? h : "overview", false);
+    window.addEventListener("hashchange", () => {
+      const nh = (window.location.hash || "").replace(/^#/, "");
+      if (VALID_TABS.indexOf(nh) >= 0) activateTab(nh, false);
+    });
+  }
+
+  initTabs();
   if (window.TT_DATA) { LAST_STAMP = stampOf(window.TT_DATA); renderAll(window.TT_DATA); }
   setInterval(renderClock, 1000); renderClock();
   setInterval(load, 10000);
-  bootSequence(window.TT_DATA || {});
 })();
-
-/* ---------- BOOT SEQUENCE: one-time "wow" intro, real numbers ---------- */
-function bootSequence(D) {
-  const el = document.getElementById("boot");
-  const txt = document.getElementById("boot-text");
-  if (!el || !txt) return;
-  if (sessionStorage.getItem("obekt_booted")) { el.remove(); return; }
-  sessionStorage.setItem("obekt_booted", "1");
-  const f = D.funnel || {}, eq = D.equity || {}, s = D.stats || {};
-  const P = D.perp || {}, ps = P.stats || {};
-  const spotRetired = /retired/i.test(String(((D.engine || {}).spot_book || {}).status || ""));
-  const lines = [
-    "▚▚ OBEKT TERMINAL " + ((D.engine || {}).version || "v11.0-news") + " — AUTONOMOUS TRADING OBSERVATION DECK",
-    "",
-    "[ok] link alpaca us stocks .................. " + ((D.tickers || []).length || 10) + " MARKET FEEDS SYNCED (ALPACA + YAHOO)",
-    "[ok] engine log ........................... " + (f.cycles ? f.cycles.toLocaleString() : "—") + " CYCLES · " + (f.uptime_h || "—") + "H UNATTENDED",
-    "[ok] halogen news decision model .......... " + (f.jev_calls || "—") + " TYPED CALLS · SELF-HOSTED, $0 MARGINAL",
-    "[ok] selectivity funnel .................... " + (f.pair_scans_all ? f.pair_scans_all.toLocaleString() : "—") + " SCANS → " + (f.opens || "—") + " TRADES OPENED",
-    "[ok] halogen-qwen3.8-flash-next desk llm ... COMMENTARY STREAM ARMED",
-    "[ok] news signal ............................ ALPACA NEWS API · FRESH HEADLINES ≤90M",
-    "[ok] risk layer ............................. ENGINE-MANAGED ATR TP/SL + " + (((D.params || {}).MAX_HOLD_H) || 6) + "H EXIT + FLAT-BY-CLOSE + −" + (((D.params || {}).DAILY_LOSS_PCT) || 8) + "% BREAKER",
-    "[ok] live capital ........................... " + (spotRetired
-      ? "$" + (P.usdc_equity !== undefined ? P.usdc_equity.toFixed(2) : "—") + " USD · " +
-        (ps.trades_all || 0) + " STOCK TRADES · OKX ERA RETIRED 11-19 (X-PERPS " +
-        (((D.retired_okx || {}).trades_closed) || "—") + " TRADES · SPOT " +
-        ((((D.retired_spot || {}).stats) || {}).trades_all || (((D.engine || {}).spot_book) || {}).trades_closed || 0) + " TRADES ON RECORD)"
-      : "€" + (eq.equity_eur !== undefined ? eq.equity_eur.toFixed(2) : "—") + " EQUITY · " +
-        (s.trades_all || "—") + " REALIZED TRADES"),
-    "",
-    "◈ THIS IS A LIVE SYSTEM TRADING REAL MONEY, NOT A DEMO.",
-    "◈ NOTHING IS STAGED — EVERY NUMBER STREAMS FROM THE ENGINE.",
-    "◈ CLICK ANY LEDGER TRADE TO REPLAY ITS FULL DECISION.",
-    "◈ THE WHOLE SYSTEM IS OPEN SOURCE — LINK IN THE FOOTER.",
-    "",
-    "ENTERING TERMINAL…"
-  ];
-  let i = 0;
-  const tick = () => {
-    if (i >= lines.length) {
-      setTimeout(() => { el.classList.add("done"); setTimeout(() => el.remove(), 600); }, 500);
-      return;
-    }
-    const line = lines[i];
-    // colorize the tag parts
-    let html = line
-      .replace(/\[ok\]/g, '<span class="amber">[ok]</span>')
-      .replace(/(◈.*)/g, '<span class="amber">$1</span>')
-      .replace(/(▚▚.*)/g, '<span class="amber">$1</span>');
-    txt.innerHTML += (i ? "\n" : "") + html;
-    i++;
-    setTimeout(tick, line.startsWith("[ok]") ? 90 : (line.startsWith("◈") ? 220 : 140));
-  };
-  tick();
-}

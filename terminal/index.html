@@ -4,15 +4,15 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="index,follow">
-<title>Obekt Autonomous Trading Platform — live telemetry</title>
-<meta name="description" content="A read-only Bloomberg-style terminal over a live news-driven US-stock trading engine (Alpaca, long-only) on real capital, with a cryptographically signed, GitHub-anchored track record. Open-source. Not financial advice — a pure experiment.">
-<meta property="og:title" content="OBEKT TERMINAL — watch an autonomous trading system think, live">
-<meta property="og:description" content="A real stock-trading bot on real capital: fresh news headlines → self-hosted LLM decisions → deterministic risk gates, every decision and fill streamed into a Bloomberg-style terminal, plus a daily signed, GitHub-anchored track record you can verify yourself. Observation only — the machine runs itself.">
+<title>Obekt Terminal — Autonomous US-Stock Trading</title>
+<meta name="description" content="Live autonomous US-stock news trading engine (Alpaca, long-only) on real capital with full trade decision replays and a cryptographically signed, GitHub-anchored track record. Open-source experiment.">
+<meta property="og:title" content="OBEKT TERMINAL — live autonomous trading, every decision open">
+<meta property="og:description" content="A real stock-trading engine on real capital: fresh news headlines → self-hosted LLM decisions → deterministic risk gates, full candlestick decision replays, and a daily signed GitHub-anchored track record.">
 <meta property="og:type" content="website">
 <meta property="og:image" content="og.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
-<meta property="og:image:alt" content="OBEKT TERMINAL live stats: equity, day P&L, halogen news vote, selectivity funnel and cumulative P&L curve">
+<meta property="og:image:alt" content="Obekt Terminal live equity, cumulative P&L curve, and autonomous US-stock trading ledger">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:image" content="og.png">
 <!--OGABS-->
@@ -21,198 +21,288 @@
 </head>
 <body>
 <h1 class="sr-only">Obekt Terminal — live autonomous US-stock news trading on Alpaca</h1>
-<div id="crt"></div>
-<div id="boot"><pre id="boot-text"></pre></div>
 
 <header id="topbar">
-  <div class="logo">▚ OBEKT<span>TERMINAL</span></div>
-  <div class="topmeta" id="engine-meta">ENGINE ———</div>
-  <div class="topmeta" id="pos-badge">FLAT</div>
-  <a class="topmeta proof-link" href="/verify" title="Cryptographically signed track record, anchored on GitHub">✓ SIGNED LEDGER</a>
-  <div class="topmeta live"><span class="dot"></span>LIVE TELEMETRY</div>
-  <div class="topmeta" id="cycle-countdown">NEXT CYCLE ——:——</div>
-  <div class="topmeta" id="clock">--:--:-- UTC</div>
+  <div class="tb-inner">
+    <div class="tb-left">
+      <div class="logo">▚ OBEKT<span>TERMINAL</span></div>
+      <span class="ver-pill" id="engine-meta">v14.0-regimegate</span>
+      <span class="status-pill live" id="live-pill"><span class="dot"></span><span id="live-pill-txt">LIVE</span></span>
+    </div>
+
+    <nav class="tab-nav" role="tablist" aria-label="Dashboard views">
+      <button type="button" class="tab-btn active" role="tab" aria-selected="true" data-tab="overview">Overview</button>
+      <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="analytics">Analytics</button>
+      <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="engine">Engine &amp; Logs</button>
+      <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="history">History</button>
+    </nav>
+
+    <div class="tb-right">
+      <div class="topmeta" id="pos-badge">FLAT</div>
+      <div class="topmeta mono" id="cycle-countdown" title="Time until next 5-minute scan cycle">Next --:--</div>
+      <a class="cta-pill proof-link" href="/verify" title="Cryptographically signed track record, anchored on GitHub">✓ Signed Ledger</a>
+      <a class="cta-pill gh-pill" id="gh-top" href="https://github.com/obekt/obekt-terminal" rel="noopener" title="Open-source engine, terminal, and skills">GitHub ↗</a>
+    </div>
+  </div>
 </header>
 
-<div id="marquee-wrap"><div id="marquee"><span>CONNECTING TO FEED…</span></div></div>
+<main class="shell">
 
-<main id="grid">
+  <!-- ==================== TAB 1: OVERVIEW ==================== -->
+  <div class="tab-pane active" id="tab-overview" role="tabpanel">
+    <section class="panel" id="p-hero">
+      <div class="body" id="hero-body">—</div>
+    </section>
 
-  <section class="panel wide" id="p-hero">
-    <div class="body" id="hero-body">—</div>
-  </section>
-
-  <section class="panel wide" id="p-session">
-    <div class="body" id="session-body">—</div>
-  </section>
-
-  <section class="panel wide" id="p-perp">
-    <h2>US STOCKS — THE LIVE BOOK (LONG-ONLY, USD) <em id="perp-meta">Alpaca US equities · USD cash · commission-free · regular hours 09:30–16:00 ET</em></h2>
-    <div class="body" id="perp-body">—</div>
-  </section>
-
-  <section class="panel wide" id="p-desk">
-    <h2>DESK NOTE <em id="desk-model"></em></h2>
-    <div class="body"><pre id="desk-note">AWAITING LLM DESK COMMENTARY…</pre>
-    <div id="decision-line" class="decision-line"></div></div>
-  </section>
-
-  <section class="panel" id="p-gates">
-    <h2>DECISION GATES</h2>
-    <div class="body" id="gates-body">—</div>
-  </section>
-
-  <section class="panel wide" id="p-equity">
-    <h2>CUMULATIVE REALIZED P&L — EVERY CLOSED TRADE, LEDGER-VERIFIED <em id="equity-meta"></em></h2>
-    <div class="body" id="equity-body">—</div>
-  </section>
-
-  <section class="panel" id="p-funnel">
-    <h2>SELECTIVITY FUNNEL — ALL TIME</h2>
-    <div class="body" id="funnel-body">—</div>
-  </section>
-
-  <section class="panel" id="p-exits">
-    <h2>EXIT RULES — HOW POSITIONS CLOSE</h2>
-    <div class="body" id="exits-body">—</div>
-  </section>
-
-  <section class="panel" id="p-hours">
-    <h2>P&amp;L BY ENTRY HOUR (UTC)</h2>
-    <div class="body" id="hours-body">—</div>
-  </section>
-  <section class="panel wide" id="p-scatter">
-    <h2>DECISION SCATTER — EVERY BUY VOTE vs THE ENGINE BAR <em>last 120 votes · live stocks axes: x = halogen confidence · y = day move at call</em></h2>
-    <div class="body" id="scatter-body">—</div>
-  </section>
-
-  <section class="panel wide" id="p-universe">
-    <h2>UNIVERSE SCAN — LIVE STOCKS <em>the engine scans a 60-name US-stock universe (Alpaca wire + Yahoo RSS) for fresh news every cycle · day movers from its own price context</em></h2>
-    <div class="body" id="universe-body">—</div>
-  </section>
-
-  <!-- NEWS is the LIVE book's signal (Alpaca News API headlines, written by the
-       engine to stocks_news.json each scan). SENTIMENT / MACRO are retired with
-       the OKX venue: crypto Fear&Greed / CoinGecko / funding and the spot econ
-       calendar no longer apply, and the panels say so instead of implying they
-       gate live entries. -->
-  <section class="panel" id="p-news">
-    <h2>NEWS CATALYSTS <em id="news-tag">LIVE SIGNAL — ALPACA NEWS API (FRESH HEADLINES)</em> <em id="news-age"></em></h2>
-    <div class="body" id="news-body">—</div>
-  </section>
-
-  <section class="panel" id="p-macro">
-    <h2>MACRO DESK <em id="macro-tag">NOT INJECTED — LIVE BOOK DECIDES ON COMPANY NEWS</em></h2>
-    <div class="body" id="macro-body">—</div>
-  </section>
-
-  <section class="panel" id="p-hist">
-    <h2>DECISION VOTE TAPE <em>last 40 calls</em></h2>
-    <div class="body" id="hist-body">—</div>
-  </section>
-
-  <section class="panel" id="p-daily">
-    <h2 id="daily-h">DAILY NET P&L</h2>
-    <div class="body" id="daily-body">—</div>
-  </section>
-
-  <section class="panel" id="p-inst">
-    <h2>P&amp;L PER INSTRUMENT</h2>
-    <div class="body" id="inst-body">—</div>
-  </section>
-
-  <section class="panel wide" id="p-arch">
-    <h2>SYSTEM ARCHITECTURE — WHAT YOU ARE WATCHING</h2>
-    <div class="body" id="arch-body">—</div>
-  </section>
-
-  <section class="panel" id="p-stack">
-    <h2>MODEL STACK</h2>
-    <div class="body" id="stack-body">—</div>
-  </section>
-
-  <section class="panel" id="p-optim">
-    <h2>PROMPT / COST OPTIMIZATION</h2>
-    <div class="body" id="optim-body">—</div>
-  </section>
-
-  <section class="panel" id="p-costlive">
-    <h2>DECISION ECONOMICS — LIVE</h2>
-    <div class="body" id="costlive-body">—</div>
-  </section>
-
-  <section class="panel wide" id="p-trades">
-    <h2>TRADE LEDGER — REALIZED (LAST 40)</h2>
-    <div class="body" id="trades-body">—</div>
-  </section>
-
-  <section class="panel wide tall" id="p-tape">
-    <h2>EVENT TAPE <em>every cycle · gates · decisions · fills · risk</em></h2>
-    <div class="body" id="tape-body">—</div>
-  </section>
-
-  <!-- Retired books: full frozen records, collapsed by default. The live page
-       is stocks-first; the honest track record (losses included) stays public
-       and verifiable here and on /verify. -->
-  <section class="panel wide" id="p-history">
-    <h2>RETIRED BOOKS — FROZEN HISTORY <em>OKX X-PERPS (09-28→11-19) · SPOT EUR (→10-15) · kept for the record, never trading again</em></h2>
-    <details id="history-details">
-      <summary style="cursor:pointer;color:var(--amber);padding:6px 2px;font-size:11px;letter-spacing:.5px">▸ EXPAND THE RETIRED RECORDS — OKX: 426 closes, −$26.68 net of all fees · SPOT: 132 trades, −€21.03 · crypto sentiment feeds (full ledgers + replays retained)</summary>
-      <div style="margin-top:8px">
-  <!-- The OKX X-Perp book was RETIRED 2026-11-19 (venue moved to Alpaca US
-       stocks at operator directive). Its final stats are baked from the full
-       OKX-era log; the history files are retained. -->
-  <section class="panel wide retired" id="p-okx">
-    <h2>OKX X-PERPS — RETIRED BOOK <em id="okx-retired-tag">RETIRED 2026-11-19 · venue moved to Alpaca US stocks (operator directive)</em></h2>
-    <div class="body" id="okx-body">—</div>
-  </section>
-
-  <!-- the spot book was RETIRED 2026-10-15 (capital consolidated into X-Perps at
-       operator direction; the X-Perp book itself retired 2026-11-19). Its panels
-       remain as an honest historical record: the engine code, the 132-trade
-       ledger and the replay are all real. -->
-  <section class="panel wide retired" id="p-pos">
-    <h2>OPEN POSITIONS — SPOT <em id="spot-retired-tag">RETIRED 2026-10-15 · long-only EUR book · no longer trading</em></h2>
-    <div class="body" id="pos-body">—</div>
-  </section>
-
-  <section class="panel retired" id="p-perf">
-    <h2>PERFORMANCE — SPOT RECORD <em id="spot-perf-tag">RETIRED · EUR · final ledger</em></h2>
-    <div class="body" id="perf-body">—</div>
-  </section>
-
-  <section class="panel retired" id="p-jev">
-    <h2>JEV SYSTEM-ONE — SPOT CALL <em id="spot-jev-tag">RETIRED · historical decisions from the long-only EUR book</em></h2>
-    <div class="body" id="jev-body">—</div>
-  </section>
-
-  <section class="panel" id="p-sent">
-    <h2>SENTIMENT / SOCIAL <em id="sent-tag">RETIRED WITH THE OKX VENUE — 2026-11-19</em></h2>
-    <div class="body" id="sent-body">—</div>
-  </section>
+    <section class="panel" id="p-equity">
+      <div class="panel-head">
+        <h2>Cumulative Realized P&amp;L</h2>
+        <span class="panel-meta" id="equity-meta">Ledger-verified, net of fees</span>
       </div>
-    </details>
-  </section>
+      <div class="body" id="equity-body">—</div>
+    </section>
+
+    <div class="grid-2">
+      <section class="panel" id="p-perp">
+        <div class="panel-head">
+          <h2>Open Positions &amp; Latest Call</h2>
+          <span class="panel-meta" id="perp-meta">Alpaca US equities · long-only</span>
+        </div>
+        <div class="body" id="perp-body">—</div>
+      </section>
+
+      <section class="panel" id="p-desk">
+        <div class="panel-head">
+          <h2>AI Desk Note</h2>
+          <span class="panel-meta" id="desk-model">—</span>
+        </div>
+        <div class="body desk-wrap">
+          <p id="desk-note" class="desk-prose">Awaiting desk commentary…</p>
+          <div id="decision-line" class="decision-line"></div>
+          <div id="session-body" class="session-strip"></div>
+        </div>
+      </section>
+    </div>
+
+    <section class="panel" id="p-trades">
+      <div class="panel-head">
+        <h2>Closed Trade Ledger <span class="head-sub">Last 40 · click any row for candlestick &amp; decision replay</span></h2>
+        <span class="panel-meta" id="trades-meta">Realized fills</span>
+      </div>
+      <div class="body" id="trades-body">—</div>
+    </section>
+  </div>
+
+  <!-- ==================== TAB 2: ANALYTICS ==================== -->
+  <div class="tab-pane" id="tab-analytics" role="tabpanel">
+    <div class="grid-2">
+      <section class="panel" id="p-exits">
+        <div class="panel-head">
+          <h2>Exit Breakdown</h2>
+          <span class="panel-meta">Net P&amp;L by exit rule</span>
+        </div>
+        <div class="body" id="exits-body">—</div>
+      </section>
+
+      <section class="panel" id="p-daily">
+        <div class="panel-head">
+          <h2 id="daily-h">Daily Net P&amp;L</h2>
+          <span class="panel-meta">Completed sessions</span>
+        </div>
+        <div class="body" id="daily-body">—</div>
+      </section>
+    </div>
+
+    <div class="grid-2">
+      <section class="panel" id="p-inst">
+        <div class="panel-head">
+          <h2>P&amp;L by Symbol</h2>
+          <span class="panel-meta">Net realized &amp; win rate</span>
+        </div>
+        <div class="body scroll-md" id="inst-body">—</div>
+      </section>
+
+      <section class="panel" id="p-hours">
+        <div class="panel-head">
+          <h2>P&amp;L by Entry Hour (UTC)</h2>
+          <span class="panel-meta">Active trading hours</span>
+        </div>
+        <div class="body" id="hours-body">—</div>
+      </section>
+    </div>
+
+    <section class="panel" id="p-scatter">
+      <div class="panel-head">
+        <h2>Decision Scatter — Buy Votes vs Engine Gates</h2>
+        <span class="panel-meta">Last 120 votes · x = confidence · y = day move at call</span>
+      </div>
+      <div class="body" id="scatter-body">—</div>
+    </section>
+  </div>
+
+  <!-- ==================== TAB 3: ENGINE & LOGS ==================== -->
+  <div class="tab-pane" id="tab-engine" role="tabpanel">
+    <div class="grid-2">
+      <section class="panel" id="p-gates">
+        <div class="panel-head">
+          <h2>Active Risk Gates</h2>
+          <span class="panel-meta">Parsed live from engine source</span>
+        </div>
+        <div class="body" id="gates-body">—</div>
+      </section>
+
+      <section class="panel" id="p-funnel">
+        <div class="panel-head">
+          <h2>Selectivity Funnel</h2>
+          <span class="panel-meta">All-time stocks book</span>
+        </div>
+        <div class="body" id="funnel-body">—</div>
+      </section>
+    </div>
+
+    <div class="grid-2">
+      <section class="panel" id="p-news">
+        <div class="panel-head">
+          <h2>News Catalysts</h2>
+          <span class="panel-meta" id="news-age">Alpaca News API + Yahoo RSS</span>
+        </div>
+        <div class="body scroll-md" id="news-body">—</div>
+      </section>
+
+      <section class="panel" id="p-hist">
+        <div class="panel-head">
+          <h2>Recent Model Calls</h2>
+          <span class="panel-meta">Last 40 halogen evaluations</span>
+        </div>
+        <div class="body scroll-md" id="hist-body">—</div>
+      </section>
+    </div>
+
+    <section class="panel" id="p-arch">
+      <div class="panel-head">
+        <h2>Pipeline Architecture</h2>
+        <span class="panel-meta">Deterministic risk code · LLM classifies catalysts only</span>
+      </div>
+      <div class="body" id="arch-body">—</div>
+    </section>
+
+    <div class="grid-3">
+      <section class="panel" id="p-stack">
+        <div class="panel-head"><h2>Model Stack</h2></div>
+        <div class="body" id="stack-body">—</div>
+      </section>
+
+      <section class="panel" id="p-optim">
+        <div class="panel-head"><h2>Prompt &amp; Token Budget</h2></div>
+        <div class="body" id="optim-body">—</div>
+      </section>
+
+      <section class="panel" id="p-costlive">
+        <div class="panel-head"><h2>Decision Economics</h2></div>
+        <div class="body" id="costlive-body">—</div>
+      </section>
+    </div>
+
+    <section class="panel" id="p-universe">
+      <div class="panel-head">
+        <h2>Scanned Universe &amp; Day Movers</h2>
+        <span class="panel-meta">60 US equities + SPY/QQQ regime benchmarks</span>
+      </div>
+      <div class="body" id="universe-body">—</div>
+    </section>
+
+    <section class="panel" id="p-tape">
+      <div class="panel-head">
+        <h2>Live Event Tape</h2>
+        <span class="panel-meta">Cycles · gates · decisions · fills</span>
+      </div>
+      <div class="body" id="tape-body">—</div>
+    </section>
+  </div>
+
+  <!-- ==================== TAB 4: RETIRED HISTORY ==================== -->
+  <div class="tab-pane" id="tab-history" role="tabpanel">
+    <div class="history-banner">
+      <strong>Frozen Historical Record</strong> — Both crypto books below were retired when the platform migrated to Alpaca US stocks on 2026-11-19. Full losing records stay public and cryptographically verifiable on <a href="/verify">/verify</a>.
+    </div>
+
+    <section class="panel retired" id="p-okx">
+      <div class="panel-head">
+        <h2>OKX X-Perps — Retired Book</h2>
+        <span class="panel-meta" id="okx-retired-tag">Retired 2026-11-19</span>
+      </div>
+      <div class="body" id="okx-body">—</div>
+    </section>
+
+    <div class="grid-2">
+      <section class="panel retired" id="p-perf">
+        <div class="panel-head">
+          <h2>Spot EUR — Final Ledger</h2>
+          <span class="panel-meta" id="spot-perf-tag">Retired 2026-10-15</span>
+        </div>
+        <div class="body" id="perf-body">—</div>
+      </section>
+
+      <section class="panel retired" id="p-jev">
+        <div class="panel-head">
+          <h2>Spot EUR — Final Model Call</h2>
+          <span class="panel-meta" id="spot-jev-tag">Historical</span>
+        </div>
+        <div class="body" id="jev-body">—</div>
+      </section>
+    </div>
+
+    <div class="grid-2">
+      <section class="panel retired" id="p-pos">
+        <div class="panel-head">
+          <h2>Spot EUR — Status</h2>
+          <span class="panel-meta" id="spot-retired-tag">Decommissioned</span>
+        </div>
+        <div class="body" id="pos-body">—</div>
+      </section>
+
+      <section class="panel retired" id="p-sent">
+        <div class="panel-head">
+          <h2>Crypto Sentiment Feed</h2>
+          <span class="panel-meta" id="sent-tag">Retired 2026-11-19</span>
+        </div>
+        <div class="body" id="sent-body">—</div>
+      </section>
+    </div>
+  </div>
 
 </main>
 
-<div id="waitlist">
-  <span class="wl-label">WEEKLY TRACK-RECORD REPORT</span>
-  <form id="wl-form" autocomplete="email">
-    <input id="wl-email" type="email" placeholder="you@example.com" required maxlength="254">
-    <button type="submit">JOIN</button>
-  </form>
-  <span id="wl-status"></span>
-  <span class="wl-note">no spam, unsubscribe by replying — the machine writes the report itself</span>
-</div>
+<section id="waitlist">
+  <div class="wl-inner">
+    <div class="wl-copy">
+      <span class="wl-label">Weekly Track-Record Report</span>
+      <span class="wl-note">Automated weekly digest — no spam, unsubscribe by replying.</span>
+    </div>
+    <form id="wl-form" autocomplete="email">
+      <input id="wl-email" type="email" placeholder="you@example.com" required maxlength="254">
+      <button type="submit">Subscribe</button>
+    </form>
+    <span id="wl-status"></span>
+  </div>
+</section>
 
 <footer id="bottombar">
-  <div id="contact">—</div>
-  <a id="gh-link" href="https://github.com/obekt/obekt-terminal" rel="noopener"
-     title="Open-source: the engine, this terminal, and the agent skills">⌥ SOURCE · github.com/obekt/obekt-terminal</a>
-  <div id="gen">—</div>
+  <div class="fb-inner">
+    <div id="contact">Obekt Autonomous Trading Platform · Obekt AI Works</div>
+    <div class="fb-right">
+      <span id="clock" class="mono">--:--:-- UTC</span>
+      <span class="sep">·</span>
+      <span id="gen">—</span>
+      <span class="sep">·</span>
+      <a id="gh-link" href="https://github.com/obekt/obekt-terminal" rel="noopener">Source on GitHub ↗</a>
+    </div>
+  </div>
 </footer>
-<div id="disclaimer">READ-ONLY OBSERVATION DECK · A LIVE AUTONOMOUS SYSTEM TRADING REAL CAPITAL IN US STOCKS ON ALPACA (LONG-ONLY, NEWS-DRIVEN), SHOWN EXACTLY AS BUILT · OPEN SOURCE — NOTHING HERE PLACES ORDERS; THE ONLY INTERACTIONS ARE THE LEDGER REPLAY VIEWER, THE /VERIFY PAGE, THE WAITLIST FORM AND THE SOURCE LINK · PAST PERFORMANCE ≠ FUTURE RESULTS · NOT FINANCIAL ADVICE · PRICES: ALPACA (ENGINE) + YAHOO FINANCE (INDEX TICKERS) · DECISIONS: SELF-HOSTED HALOGEN-QWEN3.8-FLASH-NEXT (TYPED JSON NEWS CALLS, SCHEMA-CHECKED, FAILS CLOSED) · DESK COPY: SAME MODEL, OBSERVER ONLY · TRACK RECORD: DAILY SIGNED SNAPSHOTS, CHAIN ANCHORED ON GITHUB → /VERIFY<span class="cursor">█</span></div>
+
+<div id="disclaimer">
+  Read-only observation deck for a live experimental US-stock trading engine on real capital (Alpaca, long-only, news-driven). Open source. Nothing here places orders or constitutes financial advice; past performance does not predict future results. Daily signed equity snapshots are anchored on GitHub → <a href="/verify">/verify</a>.
+</div>
 
 <div id="modal-root"></div>
 
@@ -223,12 +313,12 @@
   f.addEventListener('submit',function(ev){ev.preventDefault();
     var e=document.getElementById('wl-email').value.trim();
     if(!e)return;
-    s.textContent='…';
+    s.textContent='Sending…';
     fetch('/api/waitlist',{method:'POST',headers:{'Content-Type':'application/json'},
       body:JSON.stringify({email:e})})
-    .then(function(r){if(r.ok){s.textContent='✓ ON THE LIST';f.style.display='none';}
-      else{s.textContent='✗ TRY AGAIN ('+r.status+')';}})
-    .catch(function(){s.textContent='✗ NETWORK';});
+    .then(function(r){if(r.ok){s.textContent='✓ Subscribed';f.style.display='none';}
+      else{s.textContent='✗ Try again ('+r.status+')';}})
+    .catch(function(){s.textContent='✗ Network error';});
   });
 })();
 </script>

@@ -8,31 +8,33 @@
 <meta name="description" content="The trader.obekt.com track record as a signed, hash-chained, GitHub-anchored log. Verify it yourself — trust nothing, check everything.">
 <link rel="stylesheet" href="style.css">
 <style>
-  /* Page-scoped unlock: this page's pitch is "verify it yourself" — the public
-     key and chain hashes must be selectable/copyable and every link clickable,
-     overriding the deck-wide read-only CSS lockdown. */
-  *{user-select:text!important;-webkit-user-select:text!important;cursor:auto!important}
-  a{pointer-events:auto!important;cursor:pointer!important}
-  button,input,select{display:inline-block!important}
-  body{padding-top:64px}
-  .vf{max-width:1000px;margin:0 auto;padding:16px;display:flex;flex-direction:column;gap:16px}
-  .vf h1{color:#7fd88f;font-size:20px;letter-spacing:.12em;margin:0}
-  .vf h2{color:#9fbf9f;font-size:13px;letter-spacing:.1em;margin:18px 0 6px}
-  .vf p,.vf li{color:#b8ccb8;font-size:13px;line-height:1.55}
-  .vf .warn{color:#e6c97f}
-  .vf pre{background:#0a120a;border:1px solid #1e351e;padding:12px;overflow-x:auto;
-          font-size:12px;color:#8fe08f;white-space:pre-wrap;word-break:break-all}
-  .vf table{width:100%;border-collapse:collapse;font-size:12px}
-  .vf th{color:#5f7f5f;text-align:left;font-weight:400;border-bottom:1px solid #1e351e;padding:4px 8px}
-  .vf td{border-bottom:1px solid #142014;padding:4px 8px;color:#cfe3cf}
-  .vf a{color:#7fd88f}
-  #chain-status{color:#e6c97f}
+  .vf{max-width:960px;margin:0 auto;padding:28px 20px 48px;display:flex;flex-direction:column;gap:14px}
+  .vf h1{color:var(--white);font-size:22px;font-weight:700;letter-spacing:-.01em;margin:0}
+  .vf h2{color:var(--muted);font-size:12px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;margin:16px 0 4px}
+  .vf p,.vf li{color:#cbd5e1;font-size:13.5px;line-height:1.6}
+  .vf ul{padding-left:20px;display:flex;flex-direction:column;gap:6px}
+  .vf .warn{color:#fde68a;background:var(--amber-soft);border-left:3px solid var(--amber);padding:10px 14px;border-radius:6px}
+  .vf pre{background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:12px 14px;overflow-x:auto;
+          font-family:var(--mono);font-size:12px;color:var(--green);white-space:pre-wrap;word-break:break-all}
+  .vf table{width:100%;border-collapse:collapse;background:var(--surface);border:1px solid var(--border);border-radius:8px;overflow:hidden}
+  .vf th{color:var(--gray);text-align:left;font-weight:600;font-size:11px;border-bottom:1px solid var(--border);padding:8px 12px}
+  .vf td{border-bottom:1px solid rgba(32,41,56,.6);padding:8px 12px;color:var(--white);text-align:left;font-family:var(--mono);font-size:12px}
+  .vf a{color:var(--cyan)}
+  #chain-status{color:var(--amber);font-weight:400;text-transform:none;letter-spacing:0}
 </style>
 </head>
 <body>
 <header id="topbar">
-  <div class="logo">▚ OBEKT<span>TERMINAL</span></div>
-  <div class="topmeta live"><span class="dot"></span>PROOF OF TRADES</div>
+  <div class="tb-inner">
+    <div class="tb-left">
+      <a href="/" class="logo" style="text-decoration:none">▚ OBEKT<span>TERMINAL</span></a>
+      <span class="status-pill live"><span class="dot"></span>PROOF OF TRADES</span>
+    </div>
+    <div class="tb-right">
+      <a class="cta-pill" href="/">← Back to Dashboard</a>
+      <a class="cta-pill gh-pill" href="https://github.com/obekt/obekt-terminal" rel="noopener">GitHub ↗</a>
+    </div>
+  </div>
 </header>
 <main class="vf">
   <h1>PROOF OF TRADES</h1>

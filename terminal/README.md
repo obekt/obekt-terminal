@@ -1,18 +1,17 @@
 # `terminal/` — the read-only observation deck
 
-A Bloomberg-style text UI over the engine's live telemetry. Pure HTML/CSS/JS —
+A modern dark-slate quant dashboard over the engine's live telemetry. Pure HTML/CSS/JS —
 **no framework, no build step, no CDN**. A generator turns the engine's JSONL
-log into a static `data.js`; the page renders it and re-polls every 10 seconds.
+log into a static `data.js`; the page renders it across four tabs and re-polls every 10 seconds.
 
 **Venue:** the live book is **Alpaca US stocks** (news-driven, long-only) since
-2026-11-19. The deck is **stocks-first**; the retired OKX crypto books (X-Perps +
-spot EUR) and their sentiment feeds live in one **collapsed `RETIRED BOOKS` block**
-at the bottom, with their final losing records intact.
+2026-11-19. The deck is **stocks-first** (`Overview`, `Analytics`, `Engine & Logs`);
+the retired OKX crypto books (X-Perps + spot EUR) and their sentiment feeds live
+in the dedicated **`History` tab**, with their final losing records intact.
 
-**It is observation-only by construction.** `cursor:default`, `user-select:none`,
-no links or handlers anywhere except the trade-ledger replay viewer. You cannot
-place an order from this page. That's deliberate — it's a window into a machine
-that runs itself.
+**It is observation-only by construction.** The UI serves static telemetry only —
+it holds no broker keys and exposes no order controls. You cannot place an order
+from this page. That's deliberate — it's a window into a machine that runs itself.
 
 ## Preview it in 30 seconds (no keys, no engine)
 
@@ -69,23 +68,27 @@ this LLM only ever **explains** facts already in the engine state.
 
 ## What's on screen
 
-**Live (stocks) panels:**
-- **Hero strip** — equity (USD), day P&L, cycles run, model calls, latest vote, uptime, model cost ($0 marginal).
-- **Session-liveness strip** — counts events/entries/exits *since you opened the tab*.
-- **Desk note** — the local LLM's read of the tape.
-- **US Stocks — the live book** — equity, realized %, win rate, last halogen call (vote + confidence bar + impact + headline + rationale), status, open positions (engine-managed TP/SL), recent closed, scanned universe.
-- **Decision gates** — the ✓/✕ checklist (news freshness, market hours, spread/ask/quote pre-gates, chase/knife, conf floor, impact, slots, bracket geometry, breaker, one-entry-per-symbol-per-day). Constants parsed from the engine source.
-- **Equity curve · Selectivity funnel · Decision scatter** (stocks axes: confidence × day-move) **· Exit-engine breakdown · P&L by hour · P&L per symbol.**
-- **Universe scan** — the 60-name list (Alpaca wire + Yahoo RSS) + day movers from the engine's own price context.
-- **News** — the LIVE signal: fresh Alpaca News API headlines from `stocks_news.json`.
-- **Decision vote tape · Daily P&L · Architecture · Model stack · Cost optimization · Decision economics.**
-- **Trade ledger** — **click any row → full decision replay** (honest empty state until the first close).
-- **Event tape** — the raw log as SCAN / GATE / MODEL / FILL / EXIT / RISK rows; new rows flash.
+Organized into four hash-routed tabs (`#overview`, `#analytics`, `#engine`, `#history`) under a compact sticky header with open-position status, cycle countdown, `/verify` link, and GitHub link:
 
-**Retired (collapsed `RETIRED BOOKS` block):** the OKX X-Perp final record (426
-closes, 40.8% WR, −$26.68 net), the spot EUR record (132 trades, −€21.03), their
-ledgers/replays, and the crypto sentiment feeds — all labelled retired, never
-narrated as current.
+**1. Overview (default live view):**
+- **Hero strip** — live equity (USD), stocks return % (trades & base), win rate & profit factor, open position/slots, today's P&L & cycle count.
+- **Lifetime signed-ledger banner** — honest all-time equity trajectory across venue changes, linking to `History` and `/verify`.
+- **Cumulative realized P&L curve** — SVG area/line chart with peak/trough and live return.
+- **Open positions & latest model call** — active slots (or honest flat status), plus the latest halogen vote, confidence bar, impact, headline, and rationale.
+- **AI desk note** — the local LLM's concise read of the tape + live session activity strip.
+- **Closed trade ledger** — **click any row → full decision replay modal**.
+
+**2. Analytics:**
+- **Exit breakdown · Daily net P&L (USD) · P&L by symbol · P&L by entry hour (UTC).**
+- **Decision scatter** (stocks axes: confidence × day-move) **· Decision economics · Model stack & cost optimization.**
+
+**3. Engine & Logs:**
+- **Active risk gates** — all 13 `v14.0-regimegate` deterministic checks (news freshness, market hours/settle, SPY/QQQ broad-tape regime, tape confirmation, noise filter/48h dedupe, conf/impact, slots, ATR brackets, 60s exit poll, breaker, cooldowns, dynamic intraday close) parsed live from engine source.
+- **Selectivity funnel** — universe scans → fresh-headline candidates → model evaluations → buy picks → positions opened.
+- **News catalysts** (`stocks_news.json`) **· Recent model calls · Scanned universe (60 stocks) · Raw event tape · Pipeline architecture.**
+
+**4. History (retired books):**
+- Frozen OKX X-Perp final record (426 closes, 40.8% WR, −$26.68 net), Spot EUR record (132 trades, −€21.03), retired ledgers/replays, and frozen crypto sentiment feeds — all clearly labelled historical, never narrated as current.
 
 ### The decision-replay dossier (the click-any-trade view)
 
@@ -102,7 +105,7 @@ Each closed trade has an immutable `dossiers/<tid>.json` rendering:
 
 | file | role |
 |---|---|
-| `index.html` `style.css` `app.js` | the UI (no deps) |
+| `index.html` `style.css` `app.js` `verify.html` | the 4-tab dark-slate UI + `/verify` ledger verifier (no deps) |
 | `generate.py` | engine log + keyless Yahoo Finance market data (+ optional LLM) → `data.js` / `data.json` / `dossiers/` / `og.png`. **Read-only over the engine; never signs requests, never reads broker keys.** |
 | `serve.py` | static server + 45s rebuild loop; injects absolute OG urls when `PUBLIC_BASE` is set; tiered cache headers |
 | `make_og.py` | renders the 1200×630 Open Graph share card (Pillow) so shared links preview live numbers |

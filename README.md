@@ -2,7 +2,7 @@
 
 # ▚ OBEKT AUTONOMOUS TRADING PLATFORM
 
-### A real trading bot, on real money, that reads the news, asks a decision-model, and manages its own risk — and a Bloomberg-style terminal so you can watch every thought it has.
+### A real trading bot, on real money, that reads the news, asks a decision-model, and manages its own risk — and a live read-only web terminal so you can watch every thought it has.
 
 **Open-source · Runs on a self-hosted LLM · Decisions cost $0 marginal · Built by [Obekt AI Works](https://obekt.com)**
 
@@ -36,7 +36,7 @@ Two pieces, both in this repo:
 | | What it does |
 |---|---|
 | **`engine/`** — the trader | **One live book.** `alpaca_stocks.py` (**LIVE**, v14.0-regimegate) polls the **Alpaca News API + Yahoo per-ticker RSS** for fresh headlines on a 60-name liquid US-stock universe (+ SPY/QQQ regime benchmarks; `>3`-symbol roundups, opinion/clickbait/PR/rumor headlines, and 48h duplicate stories filtered pre-LLM), asks a **self-hosted halogen** model for a strict *typed* JSON verdict (`action buy\|no_trade`, confidence, impact, horizon, rationale — catalyst classification only; credit/capex risks rejected; malformed JSON fails closed), and — only if deterministic code gates clear (broad-tape regime `SPY > −1.0%` & `QQQ > −1.25%`, tape confirmation `+0.5%` to `+3.5%`, 1 entry/symbol/day) — buys **fractional shares long-only** and manages the exit itself (**TP/SL computed by code from the symbol's measured 14-session ATR**, SL 0.7–3.0% / TP 1.05–4.5% + trailing protection at 55% of TP + **60s file-locked `manage` exit polling** + 6h time exit + dynamic flat-everything ≤10m before `clock.next_close`). **Risk lives in code, never in the model:** the LLM never sizes a position, never sets a bracket, and never overrides a gate; any model error fails closed to `no_trade`. The retired OKX engines (`okx_perp.py` X-Perps, `okx_jev.py` spot EUR, `okx_mom.py` fade) stay in the tree as honest history and as a library the deck still reads. |
-| **`terminal/`** — the observation deck | A **Bloomberg-style text UI** (pure HTML/CSS/JS, no framework) that reads the engine's raw logs and renders them: an always-visible open-position badge, the live stocks book, equity curve, selectivity funnel, decision scatter, the exact headline + price context the model saw, a candlestick replay of every trade, and a **local LLM** writing the desk commentary. Stocks-first; the retired crypto books live in one collapsed block at the bottom. **Nothing is clickable except the trade replay** — it is observation only, by design. |
+| **`terminal/`** — the observation deck | A **modern dark-slate quant dashboard** (pure HTML/CSS/JS, zero framework/build step/CDN) organized into four tabs (**Overview**, **Analytics**, **Engine & Logs**, **History**). It reads the engine's raw logs and renders live equity & positions, cumulative P&L curve, AI desk note, clickable trade ledger with candlestick + headline **decision replay**, exit/daily/hourly/symbol analytics, live-parsed risk gates, selectivity funnel, news wire, and event tape. Stocks-first; the retired crypto books live in the dedicated **History** tab. **Observation-only by design** — the terminal never holds broker keys and has no order controls. |
 
 The thesis, in one line: **a self-hosted typed decision-model chooses, deterministic code enforces risk, a local LLM explains, and a human watches — none of them parse each other's prose.**
 
@@ -48,16 +48,16 @@ Every number below is real, pulled live from the running engine. Including the l
 
 <table>
 <tr>
-<td width="50%"><img src="docs/screenshots/1.png" width="100%"/><br/><sub><b>1 · The live deck.</b> Hero KPIs ($123.53 equity, day P&L, cycles run, model calls at $0 marginal), the session-liveness strip, the LLM desk note, and a stock ticker marquee (SPY/QQQ + megacaps, keyless Yahoo Finance). The latest halogen call is a <b>NO-TRADE</b> on an Apple promo headline — conf 0.95 but impact <i>low</i>, so the code gate stands aside.</sub></td>
-<td width="50%"><img src="docs/screenshots/2.png" width="100%"/><br/><sub><b>2 · Why it barely trades.</b> The <b>decision-gate checklist</b> (news freshness, market hours, spread/ask/quote pre-gates, chase/knife guards, conf floor, impact, slots, bracket geometry, breaker) and the <b>selectivity funnel</b> — universe scans → fresh-headline candidates → model calls → buy picks → opens. Saying "no" is the job.</sub></td>
+<td width="50%"><img src="docs/screenshots/1.png" width="100%"/><br/><sub><b>1 · Overview.</b> Live equity ($123.69), stocks return (+0.53% across 86 closed trades), win rate, open-slot state, lifetime signed-ledger summary, cumulative realized P&L curve, latest halogen model call + rationale, AI desk note, and clickable trade ledger directly below.</sub></td>
+<td width="50%"><img src="docs/screenshots/2.png" width="100%"/><br/><sub><b>2 · Decision replay.</b> Click any row in the closed trade ledger to inspect the full immutable dossier: 5m candlestick chart with entry/exit + ATR TP/SL brackets, LLM post-mortem, typed model vote & rationale, the exact headline + price context shown to the model, pre-entry gates, and lifecycle timeline.</sub></td>
 </tr>
 <tr>
-<td width="50%"><img src="docs/screenshots/3.png" width="100%"/><br/><sub><b>3 · The tape.</b> The <b>event tape</b> streams every cycle as SCAN / GATE / MODEL rows — including the deterministic gate rejects (spread, ask-deviation, knife) and the halogen no-trade rationales. The <b>trade ledger</b> pictured in its launch-window empty state; the live ledger now carries closed Alpaca trades, each linked to its replay.</sub></td>
-<td width="50%"><img src="docs/screenshots/4.png" width="100%"/><br/><sub><b>4 · The honest history.</b> The retired crypto books, collapsed at the bottom: <b>OKX X-Perps — 426 closes, −$26.68 net of all fees</b>; <b>spot EUR — 132 trades, −€21.03</b>. Full ledgers and replays retained. Deleting a losing history would be dishonest.</sub></td>
+<td width="50%"><img src="docs/screenshots/3.png" width="100%"/><br/><sub><b>3 · Analytics.</b> Exit-engine breakdown (SL, TP, trailing stop, time exit, flat-by-close), daily net P&L by completed session, P&L by symbol, P&L by entry hour (UTC), decision scatter, and decision economics.</sub></td>
+<td width="50%"><img src="docs/screenshots/4.png" width="100%"/><br/><sub><b>4 · Engine &amp; Logs.</b> All 13 active <code>v14.0-regimegate</code> risk gates parsed live from engine source, the all-time selectivity funnel (372,540 scans → 2,015 model calls → 88 opens — saying "no" is the job), live news catalysts, recent halogen evaluations, and raw event tape.</sub></td>
 </tr>
 </table>
 
-And the piece that makes people lean in — **click any closed trade in the ledger** and you get a full **decision replay**: the candlestick chart with entry/exit + TP/SL marked, the model's vote and rationale, the exact headline + price context it was shown, the pre-entry gauntlet it survived, the full lifecycle timeline, the ledger outcome, and a one-line LLM post-mortem. The live stocks book has closed 86 real trades across v11/v12 (`38` closes, `+$0.31`) and v13 (`48` closes, `+$0.35`; v13.1 alone `40` closes, `−$0.24` after a Dec 10 macro sell-off — replaced by v14.0-regimegate), and every ledger row links to its replay. The 500+ retired OKX dossiers are retained in `sample_data/dossiers/` (the retired books themselves are shown as collapsed summaries).
+The **History** tab preserves the full retired crypto records (**OKX X-Perps — 426 closes, −$26.68 net of all fees**; **spot EUR — 132 trades, −€21.03**) rather than hiding or deleting losing history. The live stocks book has closed 86 real trades across v11/v12 (`38` closes, `+$0.31`) and v13 (`48` closes, `+$0.35`; v13.1 alone `40` closes, `−$0.24` after a Dec 10 macro sell-off — replaced by v14.0-regimegate), and every ledger row links to its immutable candlestick replay. The 500+ retired OKX dossiers are retained in `sample_data/dossiers/`.
 
 ---
 
@@ -294,13 +294,17 @@ See [`engine/README.md`](engine/README.md) and [`terminal/README.md`](terminal/R
 
 ## The observation terminal
 
-A single-page, zero-dependency text UI — no React, no build step, no CDN. Just `index.html`, `style.css`, `app.js`, and a `data.js` the generator rebuilds from the engine's raw log.
+A single-page, zero-dependency dark-slate web dashboard — no React, no build step, no CDN. Just `index.html`, `style.css`, `app.js`, `verify.html`, and a `data.js` the generator rebuilds from the engine's raw log.
 
-- **Stocks-first panels**: hero KPIs · session-liveness counter · LLM desk note · the live stocks book (equity, last halogen call + rationale, open positions, recent closed) · decision gates · equity curve · selectivity funnel · decision scatter · exit-engine breakdown · universe scan · **news** (the live signal, from `stocks_news.json`) · decision vote tape · daily P&L · architecture · model stack · cost optimization · decision economics · trade ledger · event tape. The retired crypto books (and their sentiment feeds) sit in one **collapsed `RETIRED BOOKS` block** at the bottom.
-- **Real-time feel**: the page polls `data.js` every 10s, new tape rows flash, the tab title blinks on a fill, and a live `NEXT CYCLE` countdown ticks from the last engine event.
-- **Click-to-replay dossiers**: every closed trade stores an immutable replay (chart + vote + prompt state + timeline + LLM post-mortem).
-- **Honest empty states**: no closed trades yet, no model calls yet, market closed — each panel says so explicitly rather than rendering stale data as live.
-- **Read-only by construction**: `cursor:default`, `user-select:none`, no links or handlers anywhere except the ledger replay and the footer's source link. You literally cannot place an order from it.
+- **Four focused tabs**:
+  - **Overview** — 5-KPI hero strip · lifetime signed-ledger banner · cumulative realized P&L curve · open positions & latest halogen call + rationale · AI desk note + live session counter · clickable closed trade ledger.
+  - **Analytics** — exit-engine breakdown · daily net P&L · P&L by symbol · P&L by entry hour (UTC) · decision scatter (confidence × day-move) · decision economics · model stack & cost architecture.
+  - **Engine & Logs** — all 13 active `v14.0-regimegate` risk gates parsed live from engine source · selectivity funnel · live news catalysts (`stocks_news.json`) · recent halogen model evaluations · scanned 60-name universe · raw live event tape · pipeline architecture.
+  - **History** — frozen records for the retired OKX X-Perps (`426` closes, `−$26.68` net) and Spot EUR (`132` trades, `−€21.03`) books, labelled clearly as historical.
+- **Real-time updates**: polls `data.js` every 10s, flashes new tape rows, updates the tab title with live P&L, and ticks a live next-cycle countdown in the sticky top bar.
+- **Click-to-replay dossiers**: every closed trade opens an immutable replay modal (5m candlestick chart with entry/exit & TP/SL lines + typed model vote + exact headline & market context + pre-entry gates + timeline + LLM post-mortem).
+- **Honest empty states**: market closed, flat book, or zero day trades — every panel says so explicitly rather than rendering stale data as live.
+- **Read-only by construction**: static files generated from read-only telemetry; the terminal never touches broker credentials and exposes zero order endpoints.
 
 ---
 
