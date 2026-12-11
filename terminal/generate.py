@@ -1979,6 +1979,9 @@ def build_commentary(jev_latest, stats, equity, news, sentiment, trips, position
         "upc_pct": p.get("upc"),
     } for p in perp_positions]
     _lj = perp.get("last_jev") or {}
+    _lnt = perp.get("last_no_trade") or None
+    _halted_now = os.path.exists(os.path.join(BASE, "STOP")) or os.path.exists(os.path.join(BASE, "STOP_PERP"))
+    _mkt_open_now = perp.get("market_open")
     payload_txt = json.dumps({
         "trading_state": {
             "mode": ENGINE["mode"],
@@ -1987,9 +1990,11 @@ def build_commentary(jev_latest, stats, equity, news, sentiment, trips, position
             # authoritative flags from the engine snapshot; dry=true means a
             # dry-run (no orders), otherwise the engine trades live.
             "dry": bool(perp.get("dry")),
-            "halted": os.path.exists(os.path.join(BASE, "STOP")) or os.path.exists(os.path.join(BASE, "STOP_PERP")),
-            "market_open": perp.get("market_open"),
-            "regular_hours_et": "09:30-16:00 (entries only in regular hours)",
+            "halted": _halted_now,
+            "market_open": _mkt_open_now,
+            "status_ts_utc": perp.get("status_ts"),
+            "last_no_trade": _lnt,
+            "regular_hours_et": "09:30-16:00 (15m opening settle until 09:45 ET)",
             "spot_book_status": ENGINE.get("spot_book", {}).get("status"),
             "spot_book_why": ENGINE.get("spot_book", {}).get("why"),
             "okx_book_status": ENGINE.get("okx_book", {}).get("status"),
@@ -2083,16 +2088,19 @@ def build_commentary(jev_latest, stats, equity, news, sentiment, trips, position
     age = time.time() - (cache.get("ts") or 0)
     if cache.get("hash") == h and age < COMMENTARY_MAX_AGE_S * 4:
         return cache.get("out")
-    # The rate limit must only apply when nothing MATERIAL changed. As written it
-    # returned the cached note whenever age < MIN_INTERVAL even with a different
-    # hash, so a position opening left the note claiming "flat, no open positions"
-    # for up to 5 minutes while the badge directly above it showed the live
-    # position — two parts of the same screen contradicting each other. Position
-    # count is the material-change signal; everything else (price drift, tokens)
-    # still respects the interval so we don't hammer the LLM.
+    # The rate limit must only apply when nothing MATERIAL changed. Position
+    # count, breaker state, halt flag, and market_open transitions are all
+    # material: when the US market opens at 09:30 ET (or closes at 16:00 ET),
+    # the desk note must flip immediately instead of contradicting the top bar
+    # for up to COMMENTARY_MIN_INTERVAL_S.
     n_pos_now = len(perp_open or []) + len(positions or [])
-    material = (cache.get("n_pos") != n_pos_now) or (cache.get("breaked") != bool(
-        (perp or {}).get("breaked")))
+    breaked_now = bool((perp or {}).get("breaked"))
+    material = (
+        (cache.get("n_pos") != n_pos_now)
+        or (cache.get("breaked") != breaked_now)
+        or (cache.get("market_open") != _mkt_open_now)
+        or (cache.get("halted") != _halted_now)
+    )
     if age < COMMENTARY_MIN_INTERVAL_S and cache.get("out") and not material:
         return cache.get("out")
 
@@ -2105,22 +2113,31 @@ def build_commentary(jev_latest, stats, equity, news, sentiment, trips, position
             print("no LLM key in env — skipping desk note", file=sys.stderr)
             return cache.get("out")
     prompt = (
-        "You are the desk commentator for OBEKT TERMINAL, the Bloomberg-style observation dashboard of a "
-        "LIVE autonomous US-STOCK trading system trading REAL capital on ALPACA, 5-min cycles. "
+        "You are the desk commentator for OBEKT TERMINAL, the live observation dashboard of a "
+        "LIVE autonomous US-STOCK trading system trading REAL capital on ALPACA, 5-min cycles "
+        "(plus 60s exit-only polling while any position is open). "
         "It runs ONE live book: ALPACA US EQUITIES — LONG-ONLY, fractional shares, commission-free "
         "(tiny sell-side SEC/TAF regulatory fees on closes), USD cash, no leverage, small experimental "
-        "capital (~$120 at the 2026-11-19 cutover; live_equity.capital_put_in is authoritative). "
-        "Entries happen ONLY in regular market hours (09:30-16:00 ET); outside them the engine "
-        "accumulates news and manages exits at the next open — a closed market is a NORMAL state, "
+        "capital (~$124 at the 2026-11-19 cutover; live_equity.capital_put_in is authoritative). "
+        "Entries happen ONLY in regular market hours (09:30-16:00 ET, after the 09:45 ET 15m opening settle); "
+        "outside them the engine scans news and waits for the next open — a closed market is a NORMAL state, "
         "not a malfunction. "
+        "ALWAYS check trading_state.market_open FIRST: true means regular US trading hours are OPEN RIGHT NOW; "
+        "false means the market is CLOSED RIGHT NOW. Never claim the market is closed when market_open is true, "
+        "or open when market_open is false. Check trading_state.last_no_trade for the latest cycle's exact "
+        "stand-aside reason (e.g. opening settle wait, SPY/QQQ risk-off gate, no candidates), and compare "
+        "live_decision.ts against trading_state.status_ts_utc — if live_decision is from an earlier session/day, "
+        "refer to it as the last prior-session call rather than today's action. "
         "The strategy is NEWS-DRIVEN: fresh stock-news headlines (Alpaca News API + Yahoo RSS) are the signal; "
-        "the self-hosted halogen LLM returns typed JSON buy/no_trade decisions with confidence and "
-        "impact (catalyst classification only — it does NOT set exit levels); deterministic CODE gates own all risk (spread, "
-        "staleness, chase<=3.5%/knife guards, deep-dip rule, confidence floor, impact, slot limits, 60m post-TP / 240m "
-        "post-SL cooldown, no pyramiding) and the engine manages TP/SL brackets COMPUTED FROM THE "
-        "SYMBOL'S MEASURED VOLATILITY (14-session ATR) plus trailing protection at 65% TP, a 6h time exit, 15m opening settle "
-        "(09:45 ET), dynamic close cutoffs from /v2/clock next_close (no entries <=30m, FLAT <=10m — half-day safe), and a -8% "
-        "daily equity breaker. The LLM never sizes or overrides a gate. "
+        "the self-hosted halogen LLM returns strict typed JSON buy/no_trade decisions with confidence and "
+        "impact (catalyst classification only — malformed JSON fails closed, and it does NOT set exit levels); "
+        "deterministic CODE gates own all risk (SPY/QQQ broad-tape regime gate, pre-LLM clickbait/roundup/op-ed "
+        "filter + 48h story dedupe, spread/staleness, +0.5% positive tape confirmation & <=3.5% chase cap, "
+        "confidence floor, impact, 1 entry/symbol/day, slot limits, 60m post-TP / 240m post-SL cooldown, "
+        "no pyramiding) and the engine manages TP/SL brackets COMPUTED FROM THE SYMBOL'S MEASURED VOLATILITY "
+        "(14-session ATR) plus trailing protection at 55% TP, 60s NBBO exit polling while open, a 6h time exit, "
+        "15m opening settle (09:45 ET), dynamic close cutoffs from /v2/clock next_close (no entries <=30m, "
+        "FLAT <=10m — half-day safe), and a -8% daily equity breaker. The LLM never sizes or overrides a gate. "
         "TWO retired books are FROZEN HISTORY on this dashboard: (1) the OKX X-PERP book "
         "(2026-10-15 → 2026-11-19, two-way crypto perps, final engine v10.0-fade) and (2) the OKX "
         "SPOT EUR book (2026-09-28 → 2026-10-15). The whole OKX era ended 2026-11-19 by operator "
@@ -2173,9 +2190,10 @@ def build_commentary(jev_latest, stats, equity, news, sentiment, trips, position
         with open(COMMENTARY_CACHE, "w") as f:
             json.dump({"hash": h, "ts": time.time(), "out": out,
                        # recorded so the next build can tell a MATERIAL change
-                       # (position opened/closed, breaker tripped) from noise and
-                       # skip the rate limit only in that case.
-                       "n_pos": n_pos_now, "breaked": bool((perp or {}).get("breaked"))}, f)
+                       # (position opened/closed, breaker tripped, market open/close,
+                       # halt toggled) from noise and bypass the rate limit immediately.
+                       "n_pos": n_pos_now, "breaked": breaked_now,
+                       "market_open": _mkt_open_now, "halted": _halted_now}, f)
         return out
     except Exception as ex:
         print("LLM commentary failed: %s" % ex, file=sys.stderr)
@@ -2286,12 +2304,28 @@ def build_perp(shared_trips=None):
         universe_selected = puniv.get("selected", [])
         universe_scanned_iso = (datetime.fromtimestamp(puniv.get("scanned"), timezone.utc).isoformat()
                                 if puniv.get("scanned") else None)
-    # market-open flag from the latest heartbeat (the engine logs it each cycle)
-    _market_open = None
-    for e in reversed(events):
-        if e.get("event") == "mom_heartbeat" and e.get("market_open") is not None:
-            _market_open = bool(e.get("market_open"))
-            break
+    # market-open flag: prefer perp_status.json (written fresh every 5m cycle
+    # from Alpaca /v2/clock) over mom_heartbeat (which only fires every ~30m),
+    # picking whichever timestamp is newer so market open/close flips within
+    # one cycle rather than lagging up to 30 minutes.
+    _hb_ev = next(
+        (e for e in reversed(events) if e.get("event") == "mom_heartbeat" and e.get("market_open") is not None),
+        None,
+    )
+    _snap_open = psnap.get("market_open")
+    _snap_ts = psnap.get("ts") or ""
+    _hb_ts = (_hb_ev or {}).get("ts") or ""
+    if _snap_open is not None and (_hb_ev is None or _snap_ts >= _hb_ts):
+        _market_open = bool(_snap_open)
+    elif _hb_ev is not None:
+        _market_open = bool(_hb_ev.get("market_open"))
+    else:
+        _market_open = None
+    _last_nt_ev = next((e for e in reversed(events) if e.get("event") == "perp_no_trade"), None)
+    _last_no_trade = (
+        {"ts": _last_nt_ev.get("ts"), "why": _last_nt_ev.get("why")}
+        if _last_nt_ev else None
+    )
     # breaker state: risk file (OKX shape) or the stocks STOP file content
     _breaked = prank.get("breaked")
     if _breaked is None:
@@ -2388,6 +2422,7 @@ def build_perp(shared_trips=None):
         "breaked": _breaked, "day": prank.get("day"),
         "dry": psnap.get("dry"),
         "market_open": _market_open,
+        "last_no_trade": _last_no_trade,
         # key name usdc_equity is HISTORICAL — the value is Alpaca USD equity
         "usdc_equity": psnap.get("usdc_equity"),
         "eur_float": psnap.get("eur_float"),
