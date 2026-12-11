@@ -1371,20 +1371,23 @@
     const isNews = ((D.perp || {}).strategy) === "news";
     const sym = perps ? "$" : "€";
     const steps = isNews ? [
-      ["1", "SCAN", "ALPACA NEWS API EVERY CYCLE — FRESH HEADLINES ≤" + fmt(p.NEWS_WINDOW_MIN, 0) + "M ON A FIXED " +
-        (((D.perp || {}).universe || []).length || 30) + "-NAME US-STOCK UNIVERSE (PARSED FROM ENGINE SOURCE)"],
-      ["2", "FILTER", "ONE CANDIDATE PER SYMBOL · DEDUPED AGAINST SEEN HEADLINES · RE-ENTRY COOLDOWN " + fmt(p.COOLDOWN_MIN, 0) + "M (" + fmt(p.SL_COOLDOWN_MIN || 240, 0) + "M AFTER SL)"],
-      ["3", "GATES", "DETERMINISTIC PRE-GATES BEFORE ANY LLM CALL: SPREAD ≤" + fmt(p.MAX_SPREAD_PCT, 2) + "% · ASK-vs-LAST ≤" +
-        fmt(p.ASK_VS_LAST_PCT, 2) + "% · QUOTE ≤" + fmt(p.QUOTE_STALE_S, 0) + "S · CHASE ≤+" + fmt(p.CHASE_CAP_PCT, 1) +
-        "% DAY · KNIFE ≥" + fmt(p.KNIFE_FLOOR_PCT, 1) + "% — CODE, NOT OPINION"],
-      ["4", "CONTEXT", "ONE HEADLINE + SUMMARY + PRICE CONTEXT (LAST/BID/ASK/DAY MOVE/VOLUME) + EQUITY + LEG BUDGET — THE MODEL SEES EXACTLY THIS"],
-      ["5", "DECIDE", "HALOGEN RETURNS TYPED JSON: ACTION buy|no_trade · CONFIDENCE · IMPACT · HORIZON · RATIONALE — CATALYST CLASSIFICATION ONLY, FAILS CLOSED TO no_trade"],
+      ["1", "SCAN", "ALPACA NEWS API + YAHOO RSS EVERY 5M — FRESH HEADLINES ≤" + fmt(p.NEWS_WINDOW_MIN, 0) + "M ON A FIXED " +
+        (((D.perp || {}).universe || []).length || 60) + "-NAME US-STOCK UNIVERSE + SPY/QQQ REGIME BENCHMARKS"],
+      ["2", "FILTER", "1 ENTRY/SYMBOL/DAY · " + fmt(p.STORY_DEDUPE_H || 48, 0) + "H STORY DEDUPE · ROUNDUP/OP-ED/CLICKBAIT BLOCKED PRE-LLM · COOLDOWN " +
+        fmt(p.COOLDOWN_MIN, 0) + "M (" + fmt(p.SL_COOLDOWN_MIN || 240, 0) + "M AFTER SL)"],
+      ["3", "GATES", "BROAD-TAPE REGIME GATE: SPY >" + fmt(p.SPY_FLOOR_PCT !== undefined ? p.SPY_FLOOR_PCT : -1.0, 1) + "% & QQQ >" +
+        fmt(p.QQQ_FLOOR_PCT !== undefined ? p.QQQ_FLOOR_PCT : -1.25, 2) + "% · TAPE CONFIRM +" +
+        fmt(p.MIN_DAY_CHG_PCT !== undefined ? p.MIN_DAY_CHG_PCT : 0.5, 1) + "% TO +" + fmt(p.CHASE_CAP_PCT, 1) +
+        "% · ASK-vs-LAST ≤" + fmt(p.ASK_VS_LAST_PCT, 2) + "% · QUOTE ≤" + fmt(p.QUOTE_STALE_S, 0) + "S"],
+      ["4", "CONTEXT", "ONE HEADLINE + SUMMARY + PRICE CONTEXT + SPY/QQQ MARKET REGIME + EQUITY + LEG BUDGET — THE MODEL SEES EXACTLY THIS"],
+      ["5", "DECIDE", "HALOGEN RETURNS STRICT TYPED JSON: ACTION buy|no_trade · CONFIDENCE · IMPACT · HORIZON · RATIONALE — MALFORMED JSON FAILS CLOSED TO no_trade"],
       ["6", "VETO", "ENGINE BAR: CONF ≥" + fmt(p.CONF_FLOOR, 2) + " AND IMPACT ≠ LOW · MAX " + fmt(p.MAX_OPEN, 0) +
-        " OPEN SLOTS · ATR BRACKETS IN CODE: TP " + fmt(p.TP_MIN, 1) + "–" + fmt(p.TP_MAX, 1) + "%, SL " + fmt(p.SL_MIN, 1) + "–" + fmt(p.SL_MAX, 1) + "%, TP=" + fmt(p.TP_SL_RATIO, 1) + "×SL + TRAIL@65%TP"],
-      ["7", "EXECUTE", "MARKET ORDER, FRACTIONAL SHARES · ALL-IN: " + Math.round((p.MAX_NOTIONAL_FRAC || 0.98) * 100) +
+        " OPEN SLOTS · ATR BRACKETS IN CODE: TP " + fmt(p.TP_MIN, 2) + "–" + fmt(p.TP_MAX, 1) + "%, SL " + fmt(p.SL_MIN, 1) + "–" + fmt(p.SL_MAX, 1) + "%, TP=" +
+        fmt(p.TP_SL_RATIO, 1) + "×SL + TRAIL@" + Math.round((p.TRAIL_ARM_FRAC || 0.55) * 100) + "%TP"],
+      ["7", "EXECUTE", "MARKET ORDER, FRACTIONAL SHARES · ALL-IN: " + Math.round((p.MAX_NOTIONAL_FRAC || 0.96) * 100) +
         "% OF USD EQUITY / " + fmt(p.MAX_OPEN, 0) + " SLOTS · REGULAR HOURS ONLY 09:30–16:00 ET (15M OPEN SETTLE) · COMMISSION-FREE"],
-      ["8", "MANAGE", "ENGINE-MANAGED ATR TP/SL + TRAIL (5-MIN POLL) · " + fmt(p.MAX_HOLD_H, 0) +
-        "H TIME EXIT · DYNAMIC FLAT-BY-CLOSE (≤10M BEFORE CLOSE) · −" + fmt(p.DAILY_LOSS_PCT, 0) + "% DAILY BREAKER · STOP/STOP_PERP KILL FILES · ORPHAN RECONCILIATION"],
+      ["8", "MANAGE", "ENGINE-MANAGED ATR TP/SL + TRAIL (60S EXIT POLL WHEN OPEN, FILE-LOCKED) · " + fmt(p.MAX_HOLD_H, 0) +
+        "H TIME EXIT · DYNAMIC FLAT-BY-CLOSE (≤10M) · −" + fmt(p.DAILY_LOSS_PCT, 0) + "% DAILY BREAKER · ORPHAN RECONCILE"],
     ] : [
       ["1", "SCAN", perps
         ? "CRYPTO X-PERP CONTRACTS EVERY CYCLE — ACCOUNT-SCOPED /account/instruments (MiFID USD-MARGINED)"

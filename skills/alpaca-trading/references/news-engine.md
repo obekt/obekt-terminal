@@ -1,28 +1,33 @@
 # News-driven stock engine: design, LLM contract, validation, telemetry
 
 Reference implementation: `engine/alpaca_stocks.py` in this repo.
-CURRENT: **v13.1-volbrackets** (2026-11-27 audit fixes on v13.0-volbrackets,
-which replaced v12.0-intraday at the 30-close gate: 34 closes, −$0.09). v13.1
-keeps code-computed ATR brackets (`SL = clamp(0.35×ATR%, 0.6, 2.0)`,
-`TP = clamp(1.5×SL, 1.0, 3.0)`) and fixes verified production bugs:
-  - dynamic intraday close from `/v2/clock` `next_close` (`<=10m` flat, `<=30m`
-    entry cutoff — handles half-days like Black Friday 13:00 ET);
-  - `OPEN_SETTLE_MIN = 15` (blocks entries and time-exits before 09:45 ET while
-    keeping TP/SL live at 09:30 ET);
-  - `atr_pct()` uses `sort=desc`, `adjustment=split`, `end=yesterday 23:59Z`,
-    sorted ascending before TRs (default `sort=asc` dropped the latest ~9d);
-  - `halogen_decide()` receives target `sym` (not `item["symbols"][0]`);
-    `scan()` dedupes on `c["sym"]`, drops `>3`-sym roundups pre-LLM, sorts
-    single-stock/wire/freshest first, skips off-hours Yahoo RSS, and invalidates
-    `rss_cache.json` on window widening (90m → 1080m at 09:45 ET);
-  - `SL_COOLDOWN_MIN = 240` (4h post-SL lockout; `COOLDOWN_MIN = 60` post-TP),
-    `CHASE_CAP_PCT = 3.5`, prompt consistency rule banning self-contradictory buys;
-  - `close_one()` preserves `meta[sym]` on failed sells; `manage()` uses broker
-    `/v2/positions` `current_price`, persists `hwm_pct`, and arms trailing
-    protection at 65% TP (50% SL giveback, +0.15% floor); `cycle()` decrements
-    live `cash` across fills; `status()` tails `perp_log.jsonl` (O(1)) and writes
-    `market_open`.
-Kill-gate v13 (pre-registered 11-25): 30 closes OR 7 days, net ≤ 0 → replace.
+CURRENT: **v14.0-regimegate** (2026-12-11 audit replacement of v13.1-volbrackets,
+which closed 40 trades at −$0.24 / PF 0.98 after Dec 10 Fed-hike sell-off wiped −$2.50
+in one session; prior v12.0 hit its 30-close gate at 34 closes, −$0.09). v14.0 adds:
+  - broad-tape index regime gate: fetches SPY & QQQ in the existing snapshot batch,
+    blocks new longs when `SPY <= -1.0%` or `QQQ <= -1.25%` (exits/trails still run),
+    and passes SPY/QQQ day change into `halogen_decide()`;
+  - positive tape confirmation (`MIN_DAY_CHG_PCT = +0.5%`, `CHASE_CAP_PCT = +3.5%` —
+    red/flat entries went 37% WR / −$1.61 across 30 live trades);
+  - strict fail-closed JSON in `parse_decision()` (removed regex field-parse fallback
+    that opened a live AVGO trade on a banned midday roundup with malformed JSON);
+  - pre-LLM deterministic `noise_headline_reason()` filter blocking roundups, op-eds
+    ("And I'm Buying"), anonymous analyst clickbait, PR stunts, `?` clickbait, and
+    unconfirmed rumor wording;
+  - hardened `SYS_PROMPT` classifying vendor-financing / lease guarantees / heavy capex /
+    dilution as credit/cost risks, requiring named analyst firms, banning conditional
+    or sizing caveats on buys, and calibrating confidence tiers;
+  - 48h cross-cycle per-symbol story dedupe (`STORY_DEDUPE_H = 48`, overlap `>= 0.55`)
+    + wired `st["acted"]` enforcing `MAX_ENTRIES_PER_SYM_DAY = 1` (US ET date);
+  - uncapped high-beta ATR brackets (`SL = clamp(0.35×ATR%, 0.7, 3.0)`,
+    `TP = clamp(1.5×SL, 1.05, 4.5)`, `TRAIL_ARM_FRAC = 0.55` — v13.1 saturated 58% of
+    trades at SL=2.0%);
+  - dedicated 60s exit-only `manage` CLI mode (`obekt-stocks-manage.timer`) with shared
+    `fcntl.flock` (`.engine.lock`) — zero API calls when flat, cuts 5m SL overshoot.
+Retains all v13.1 fixes (dynamic `/v2/clock` `next_close` cutoffs, `OPEN_SETTLE_MIN = 15`,
+`sort=desc` split-adjusted ATR, target `sym` forwarding, 4h SL cooldown, cash decrement,
+broker NBBO `current_price`, `market_open` status).
+Kill-gate v14 (pre-registered 2026-12-11): 30 closes OR 14 calendar days, net ≤ 0 → replace.
 The v11 catalyst-only design below is the original baseline (48h holds, one
 entry/symbol/day, TP 1–5 / SL 0.8–3, conf 0.60) — kept for reference.
 
@@ -73,10 +78,9 @@ entry/symbol/day, TP 1–5 / SL 0.8–3, conf 0.60) — kept for reference.
 
 ## LLM decision contract robustness
 
-- Parse ladder: direct json.loads → outermost balanced-brace block →
-  field-level regex for action/confidence/impact (rationale optional). Only
-  truly unparseable output fails closed. v13 does not request brackets at
-  all; legacy outputs that still carry them parse fine and are ignored.
+- Strict JSON extraction (v14.0): direct `json.loads` → outermost balanced-brace
+  `json.loads` ONLY. Regex field-parse fallback was removed after it executed a live
+  buy on malformed JSON; any malformed/truncated output raises and fails closed to `no_trade`.
 - Prompt: "no prose outside JSON; never use double-quote characters inside
   rationale" — the rationale string is where models break JSON.
 - Fail-closed events: log the error WITH a snippet of the raw answer (debug

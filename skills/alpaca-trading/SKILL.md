@@ -14,8 +14,9 @@ metadata:
 Venue of the ObekT live trading platform after the OKX→Alpaca migration
 (operator directive: real stocks, decisions from stock news, crypto value
 moved over as buying power — NO crypto trading). Live engine:
-`engine/alpaca_stocks.py` (v13.1-volbrackets) in this repo, run on the VPS by a
-systemd timer (`obekt-stocks.timer`) every 5m. Public deck trader.obekt.com reads its
+`engine/alpaca_stocks.py` (v14.0-regimegate) in this repo, run on the VPS by a
+systemd timer (`obekt-stocks.timer`) every 5m plus a 60s exit-only timer
+(`obekt-stocks-manage.timer`, file-locked, 0 API calls when flat). Public deck trader.obekt.com reads its
 telemetry; signed transparency chain continues across the venue change.
 The OKX era is archived in `*_okx_retired` files — the okx-trading skill covers
 the retired venue.
@@ -26,7 +27,13 @@ v13.0-volbrackets (11-25, kill-gate replacement: v12 closed 34 trades at net
 −$0.09; fixed LLM-set 0.8% stops sat inside the noise band, 53% stop-outs) →
 v13.1-volbrackets (11-27, audit fix release: dynamic `next_close` flat for
 half-days, 15m open settle, `sort=desc` split-adjusted ATR, multi-symbol target
-fix, 4h post-SL lockout, +3.5% chase cap, broker NBBO exits + trailing stop).
+fix, 4h post-SL lockout, +3.5% chase cap, broker NBBO exits + trailing stop) →
+v14.0-regimegate (12-11, audit replacement: v13.1 closed 40 trades at −$0.24 /
+PF 0.98 after a Dec 10 Fed-hike sell-off wiped −$2.50 in one session; adds
+SPY/QQQ risk-off gate, +0.5% tape confirmation, strict fail-closed JSON with no
+regex fallback, pre-LLM clickbait/roundup/op-ed filter, credit/capex prompt
+hardening, 48h cross-cycle story dedupe, 1 entry/sym/day, uncapped 0.7–3.0% ATR
+stops + 55% TP trail arm, and a 60s file-locked `manage` exit-only timer).
 
 ## When to Use
 
@@ -54,9 +61,9 @@ fix, 4h post-SL lockout, +3.5% chase cap, broker NBBO exits + trailing stop).
 ## Standing operator rules
 
 - Platform stays LIVE. Failed algorithms get REPLACED at a pre-registered
-  kill-gate (30 closes OR 7 days, net ≤ 0 → replace), never silently
+  kill-gate (30 closes OR 14 calendar days, net ≤ 0 → replace), never silently
   stopped; no paper trading for live capital. The gate is enforced on the
-  REALIZED net of the version's own closes — v12 hit it and was replaced.
+  REALIZED net of the version's own closes — v12 and v13.1 were both replaced.
 - Intraday turnover is the operator directive: multiple trades a day, flat by
   the close — "not aiming long term stocks with that pocket money".
 - Strategy edge is venue-specific. Re-validate on the new venue's data, fees
@@ -76,14 +83,18 @@ fix, 4h post-SL lockout, +3.5% chase cap, broker NBBO exits + trailing stop).
 
 ## Engine architecture (manage/decide split)
 
-News signal (Alpaca News API + Yahoo RSS, free) → self-hosted halogen via
-chat.obekt.com/v1 ($0 marginal) returns TYPED JSON (action/confidence/impact/
-horizon/rationale — catalyst classification ONLY) → deterministic gates →
-fractional market orders → engine-managed exits: TP/SL computed BY CODE from
-the symbol's 14-session ATR (SL = 0.35×ATR% clamped 0.6–2.0, TP = 1.5×SL
-clamped 1.0–3.0) + 6h time exit + flat 15:50 ET (fractional orders cannot carry
-server brackets). Any LLM transport/parse/schema failure FAILS CLOSED to
-no_trade.
+News signal (Alpaca News API + Yahoo RSS, free) + SPY/QQQ regime benchmarks →
+deterministic pre-gates (`SPY > −1.0%` & `QQQ > −1.25%`, tape confirmation
+`+0.5%` to `+3.5%`, noise/clickbait/roundup/PR/rumor filter, 48h per-symbol
+story dedupe, 1 entry/sym/day) → self-hosted halogen via chat.obekt.com/v1
+($0 marginal) returns STRICT TYPED JSON (action/confidence/impact/horizon/rationale
+— catalyst classification ONLY; credit/lease-guarantee/capex risks rejected) →
+deterministic post-gates → fractional market orders → engine-managed exits:
+TP/SL computed BY CODE from the symbol's 14-session ATR (SL = 0.35×ATR% clamped
+0.7–3.0, TP = 1.5×SL clamped 1.05–4.5) + trailing protection at 55% TP + 60s
+file-locked `manage` exit timer + 6h time exit + dynamic flat-by-close
+(fractional orders cannot carry server brackets). Any LLM transport,
+malformed-JSON, or schema failure FAILS CLOSED to no_trade (no regex fallback).
 Full gate list, LLM contract, telemetry schema and the validation recipe:
 `references/news-engine.md`. Endpoint/feed/wallet quirks and the fund-move
 procedure: `references/api-and-data.md`.
@@ -102,9 +113,15 @@ procedure: `references/api-and-data.md`.
   gates starve the book of legitimate candidates.
 - Free data plan: long-range historical SIP bars 403; IEX historical works
   for multi-month studies (prices near-identical for drift measurement).
-- LLM JSON breaks in the rationale string: parse tolerantly (direct → brace
-  block → field regex), forbid double-quote chars inside rationale in the
-  prompt.
+- LLM JSON breaks in the rationale string — fail closed, never regex-buy
+  (fixed v14.0): parse direct JSON or outermost balanced `{...}` ONLY and forbid
+  double-quote chars inside rationale in the prompt; regex field-parse fallback
+  was removed after it executed a live buy on malformed JSON.
+- Broad-tape regime, tape confirmation, and fast exit polling (fixed v14.0):
+  gate long entries on `SPY > −1.0%` & `QQQ > −1.25%`, require positive tape
+  (`day_chg >= +0.5%`), block clickbait/op-ed/PR/rumor headlines pre-LLM, dedupe
+  stories over 48h per symbol, cap entries at 1/symbol/day, uncap ATR stops to
+  0.7–3.0%, and pair the 5m cycle with a file-locked 60s `manage` exit timer.
 - Never let the LLM set exit geometry: v12's model templated tp 1.2 / sl 0.8
   on 32/39 trades (confidence anchored at 0.62 on 30/39). Brackets belong to
   code, scaled to measured per-symbol volatility; ask the model only to

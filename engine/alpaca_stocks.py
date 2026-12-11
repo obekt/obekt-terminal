@@ -1,49 +1,46 @@
 #!/usr/bin/env python3
-"""alpaca_stocks.py — v13.1-volbrackets: INTRADAY NEWS-MOMENTUM US EQUITY engine on Alpaca.
+"""alpaca_stocks.py — v14.0-regimegate: INTRADAY NEWS-MOMENTUM US EQUITY engine on Alpaca.
 
-v13.1 (2026-11-27, AUDIT BUG-FIX RELEASE on top of v13.0-volbrackets):
-Fixes verified mechanical & algorithmic bugs found in live production logs:
-  - DYNAMIC CLOSE CLOCK: uses Alpaca /v2/clock next_close (FLAT <=10m before
-    close, no entries <=30m before close) instead of hardcoded 15:50/15:30 ET,
-    fixing half-day early closes (Black Friday 13:00 ET stranded 3 positions
-    over Thanksgiving weekend).
-  - OPENING-BELL PROTECTION: OPEN_SETTLE_MIN = 15 (no new entries and no forced
-    time-exit before 09:45 ET while TP/SL stay active at 09:30 ET) — eliminates
-    the 09:31 ET opening-imbalance wipeout and protects overnight carries from
-    09:30 auction-spread dumps.
-  - ATR SORT/SPLIT FIX: atr_pct() now requests sort=desc, adjustment=split,
-    end=yesterday 23:59Z, and reverses bars before TR computation (Alpaca
-    defaulted to sort=asc from now-30d, dropping the latest 9 days of bars).
-  - MULTI-SYMBOL BUG FIX: halogen_decide() receives the candidate's actual `sym`
-    instead of item["symbols"][0]; scan() dedupes on c["sym"]; seen keys track
-    f"{id}:{sym}"; multi-ticker roundups (>3 symbols) filtered pre-LLM.
-  - 18H OVERNIGHT WINDOW & RSS CACHE FIX: rss_cached() invalidates when a wider
-    window is requested; overnight 18h window triggers when entries actually
-    open (09:45 ET); candidates sorted (company-specific, wire-first, freshest)
-    before MAX_LLM_CALLS; skips 60-ticker Yahoo RSS polling while market closed.
-  - RE-ENTRY, CHASE & PROMPT FIXES: SL_COOLDOWN_MIN = 240 (4h lockout after SL,
-    preventing same-story reprint re-entries); CHASE_CAP_PCT 7.0 -> 3.5; prompt
-    consistency rule bans buying when rationale argues vague/priced-in/roundup
-    and removes midpoint confidence anchors.
-  - EXECUTION & EXIT HARDENING: close_one() keeps meta intact if sell fails;
-    manage() uses broker /v2/positions current_price (consolidated NBBO) first,
-    tracks & persists hwm_pct, and enables breakeven/trailing protection once
-    hwm >= 0.65*TP; cycle() decrements cash across multi-entry fills and saves
-    seen state incrementally; status() tails perp_log.jsonl (O(1)) and writes
-    market_open for watchdog stranded-position alarms.
+v14.0 (2026-12-11, AUDIT REPLACEMENT of v13.1-volbrackets — v13.1 closed 40 trades
+at -$0.24 / PF 0.98 after Dec 10 Fed-hike sell-off wiped -$2.50 in one session):
+Fixes verified decision, filter, and execution flaws from full 86-trade audit:
+  - MACRO REGIME GATE: fetches SPY & QQQ in the existing snapshot batch; blocks
+    all new long entries when SPY <= -1.0% or QQQ <= -1.25% (exits/trails/flat
+    still run), and passes SPY/QQQ day change to halogen_decide() as context.
+  - POSITIVE TAPE CONFIRMATION: MIN_DAY_CHG_PCT = +0.5% pre-LLM gate (stocks
+    red/flat on the day went 37% WR / -$1.61 across 30 live trades; keeps
+    CHASE_CAP_PCT = +3.5%).
+  - STRICT FAIL-CLOSED JSON PARSING: removed regex field-parse fallback from
+    parse_decision() — malformed/truncated LLM JSON raises and fails closed to
+    no_trade instead of opening live orders with empty rationales.
+  - PRE-LLM NOISE/CLICKBAIT/ROUNDUP FILTER: deterministically rejects multi-story
+    roundups ("Top Midday Stories"), first-person op-eds ("And I'm Buying"),
+    anonymous analyst clickbait, PR stunts, question-mark clickbait, and
+    unconfirmed rumor headlines before spending an LLM call.
+  - CREDIT/CAPEX PROMPT HARDENING & CALIBRATION: SYS_PROMPT explicitly classifies
+    vendor-financing / lease guarantees / heavy multi-year capex / dilution as
+    cost/credit risks (not bullish catalysts), requires named analyst firms,
+    forbids conditional/sizing caveats on buys, and calibrates confidence tiers.
+  - 48H CROSS-CYCLE STORY DEDUPE + 1 ENTRY/SYM/DAY: wires st["acted"] (US ET
+    date) and persists per-symbol story token history (48h, >=0.55 overlap) to
+    block same-day and cross-day reprint re-entries.
+  - UNCAPPED HIGH-BETA ATR BRACKETS + FASTER TRAIL: SL_MAX 2.0 -> 3.0%,
+    TP_MAX 3.0 -> 4.5%, SL_MIN 0.7%, TP_MIN 1.05%, TRAIL_ARM_FRAC 0.65 -> 0.55
+    (v13.1 saturated 58% of trades at the 2.0% SL cap).
+  - 60S EXIT-ONLY MODE (`manage`) + FILE LOCK: fast exit polling via shared
+    fcntl.flock (.engine.lock) — zero API calls when flat, cuts 5m SL overshoot.
 
-v13.0 (2026-11-25, KILL-GATE REPLACEMENT of v12 — pre-registered gate fired:
-34 closes >= 30 target, live realized net -$0.09 <= 0).
-KILL-GATE v13 (pre-registered 11-25): 30 closed trades OR 7 days (~12-02),
-whichever FIRST, live realized net <= 0 -> replace (operator standing rule).
+KILL-GATE v14 (pre-registered 2026-12-11): 30 closed trades OR 14 calendar days
+(~2026-12-25), whichever FIRST, live realized net <= 0 -> replace (operator rule).
 
-Modes: cycle | status | scan   (+ --dry-run: full decision path, zero orders)
+Modes: cycle | manage | status | scan   (+ --dry-run: full decision path, zero orders)
 """
-import json, os, sys, time, datetime, urllib.request, urllib.error, uuid, hashlib, re
+import json, os, sys, time, datetime, urllib.request, urllib.error, uuid, hashlib, re, fcntl
+from contextlib import contextmanager
 from zoneinfo import ZoneInfo
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-ENGINE_VERSION = "v13.1-volbrackets"
+ENGINE_VERSION = "v14.0-regimegate"
 DRY = "--dry-run" in sys.argv
 
 LOG = os.path.join(HERE, "perp_log.jsonl")
@@ -53,6 +50,7 @@ NEWS_STATE = os.path.join(HERE, "news_state.json")
 STOP = os.path.join(HERE, "STOP")
 STOP_PERP = os.path.join(HERE, "STOP_PERP")
 STATUS_FILE = os.path.join(HERE, "perp_status.json")
+LOCK_FILE = os.path.join(HERE, ".engine.lock")
 
 # ---------------- credentials ----------------
 def load_creds():
@@ -146,25 +144,32 @@ MAX_HEADLINE_SYMS = 3        # skip >3-symbol roundup spam before LLM
 MAX_SPREAD_PCT = 10.0        # disaster guard only (IEX BBO is not NBBO)
 ASK_VS_LAST_PCT = 2.5        # ghost-quote guard: IEX ask >2.5% off last trade
 QUOTE_STALE_S = 90
-CHASE_CAP_PCT = 3.5          # v13.1: >+3.5% chase entries lost -$0.94; +2..+3.5% was +$2.03
-KNIFE_FLOOR_PCT = -9.0       # don't catch a -9% day even on "good" news
-DEEP_DIP_PCT = -4.0          # day_chg <= -4% needs impact=high + conf>=0.70
+REGIME_BENCHMARKS = ("SPY", "QQQ")
+SPY_FLOOR_PCT = -1.0         # v14.0: risk-off index gate (blocks longs when SPY <= -1.0%)
+QQQ_FLOOR_PCT = -1.25        # v14.0: risk-off index gate (blocks longs when QQQ <= -1.25%)
+MIN_DAY_CHG_PCT = 0.5        # v14.0: require positive tape confirmation (red/flat bled -$1.61)
+CHASE_CAP_PCT = 3.5          # v13.1: >+3.5% chase entries lost -$0.94; +1.5..+3.5% was +$5.62
+KNIFE_FLOOR_PCT = -9.0       # hard floor (superseded by MIN_DAY_CHG_PCT for longs)
+DEEP_DIP_PCT = -4.0          # legacy deep-dip guard (retained for schema compatibility)
 DEEP_DIP_CONF = 0.70
 # Volatility geometry: code-computed brackets from per-symbol 14-session daily ATR
 ATR_SESSIONS = 14
 ATR_SL_FRAC = 0.35
-SL_MIN, SL_MAX = 0.6, 2.0
-TP_MIN, TP_MAX = 1.0, 3.0
+SL_MIN, SL_MAX = 0.7, 3.0    # v14.0: uncapped from 2.0 (58% of v13.1 hit SL_MAX=2.0)
+TP_MIN, TP_MAX = 1.05, 4.5   # v14.0: 1.5x SL ceiling
 TP_SL_RATIO = 1.5
-ATR_FALLBACK_SL = 1.2
-# Trailing/breakeven protection: once HWM reaches 65% of TP, protect profits
-TRAIL_ARM_FRAC = 0.65
+ATR_FALLBACK_SL = 1.4
+# Trailing/breakeven protection: once HWM reaches 55% of TP, protect profits
+TRAIL_ARM_FRAC = 0.55        # v14.0: earlier arm (was 0.65) to protect winners before EOD fade
 TRAIL_GIVEBACK_SL_FRAC = 0.50
 TRAIL_FLOOR_PCT = 0.15
 VOL_CACHE = os.path.join(HERE, "vol_cache.json")
 MAX_HOLD_H = 6.0             # intraday hold; time exit
 COOLDOWN_MIN = 60            # post-TP / post-time-exit per-symbol cooldown
 SL_COOLDOWN_MIN = 240        # v13.1: 4h lockout after SL (blocks same-story reprint chases)
+STORY_DEDUPE_H = 48          # v14.0: cross-cycle per-symbol story dedupe window
+STORY_OVERLAP_THR = 0.55     # v14.0: token overlap threshold for duplicate story detection
+MAX_ENTRIES_PER_SYM_DAY = 1  # v14.0: at most 1 entry per symbol per US trading day
 OPEN_SETTLE_MIN = 15         # v13.1: no entries or time-exits in 09:30-09:45 ET auction chaos
 ENTRY_CUTOFF_ET = (15, 30)   # fallback regular-day cutoff (dynamic clock overrides)
 FLAT_TIME_ET = (15, 50)      # fallback regular-day flat (dynamic clock overrides)
@@ -181,13 +186,51 @@ def llm_key():
     k = os.environ.get("LLM_KEY") or os.environ.get("LITELLM_MASTER_KEY")
     if k:
         return k
-    # fallback: a generic per-user gateway credential file (env vars win above)
+    # fallback 1: per-user gateway credential JSON
     try:
         d = json.load(open(os.path.expanduser("~/.config/litellm/credentials.json")))
-        return d.get("master_key") or d.get("LITELLM_MASTER_KEY") or ""
+        val = d.get("master_key") or d.get("LITELLM_MASTER_KEY") or ""
+        if val:
+            return val
+    except Exception:
+        pass
+    # fallback 2: per-user ~/.env file (works on VPS root and standard installs)
+    try:
+        for line in open(os.path.expanduser("~/.env")):
+            if line.startswith("LITELLM_MASTER_KEY="):
+                return line.split("=", 1)[1].strip().strip('"').strip("'")
     except Exception:
         pass
     return ""
+
+@contextmanager
+def engine_lock(timeout_s=0.0):
+    """Single-writer lock shared between 5m cycle and 60s manage-only timer.
+    Skipped in DRY mode so dry-runs never block live execution."""
+    if DRY:
+        yield True
+        return
+    fh = open(LOCK_FILE, "a+")
+    deadline = time.time() + max(0.0, float(timeout_s))
+    acquired = False
+    try:
+        while True:
+            try:
+                fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                acquired = True
+                break
+            except BlockingIOError:
+                if time.time() >= deadline:
+                    break
+                time.sleep(0.25)
+        yield acquired
+    finally:
+        if acquired:
+            try:
+                fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+            except Exception:
+                pass
+        fh.close()
 
 # ---------------- state helpers ----------------
 def load_json(p, default):
@@ -297,15 +340,88 @@ def _exit_ts(val):
 def _exit_is_sl(val):
     return isinstance(val, dict) and bool(val.get("sl"))
 
+def _today_et():
+    return datetime.datetime.now(NY_TZ).strftime("%Y-%m-%d")
+
 def load_news_state():
-    st = load_json(NEWS_STATE, {"seen": {}, "acted": {}, "exits": {}})
+    st = load_json(NEWS_STATE, {"seen": {}, "acted": {}, "exits": {}, "stories": []})
     now_t = time.time()
-    cutoff = now_t - 48 * 3600
+    cutoff = now_t - STORY_DEDUPE_H * 3600
     st["seen"] = {k: v for k, v in st.get("seen", {}).items() if v > cutoff}
-    today = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")
+    today = _today_et()
     st["acted"] = {k: v for k, v in st.get("acted", {}).items() if v == today}
     st["exits"] = {k: v for k, v in st.get("exits", {}).items() if now_t - _exit_ts(v) < 86400}
+    stories = st.get("stories") or []
+    st["stories"] = [s for s in stories if isinstance(s, dict) and float(s.get("ts") or 0) > cutoff][-500:]
     return st
+
+NOISE_HEADLINE_PATTERNS = [
+    (re.compile(r"\btop\s+(midday|morning|afternoon|premarket|after-hours|market)\s+stories\b", re.I), "roundup"),
+    (re.compile(r"\b(market\s+(wrap|recap|update)|midday\s+movers|morning\s+movers|premarket\s+movers|after-hours\s+movers|stocks\s+to\s+watch|stocks\s+moving|biggest\s+movers|daily\s+brief)\b", re.I), "roundup"),
+    (re.compile(r"\b(i['’]m\s+buying|i\s+bought|why\s+i['’]?m|should\s+you\s+buy|is\s+it\s+a\s+buy|time\s+to\s+buy|is\s+it\s+still)\b", re.I), "opinion/clickbait"),
+    (re.compile(r"\b(wall\s+street\s+analyst\s+makes|top\s+\d+\s+stocks|\d+\s+stocks\s+to\s+buy|here['’]s\s+why|what['’]s\s+going\s+on\s+with)\b", re.I), "clickbait"),
+    (re.compile(r"\bguinness\s+world\s+record", re.I), "PR fluff"),
+    (re.compile(r"\?\s*$"), "question clickbait"),
+    (re.compile(r"\bis\s+up\s+\d+%\s+in\s+a\s+year\b", re.I), "commentary recap"),
+    (re.compile(r"\b(bears\s+predict|bulls\s+vs\.?\s+bears)\b", re.I), "opinion commentary"),
+    (re.compile(r"\b(good\s+chance|could\s+land|reportedly\s+weighing|rumored\s+to)\b", re.I), "unconfirmed rumor"),
+]
+
+def noise_headline_reason(headline):
+    """Return rejection reason if headline matches deterministic roundup/opinion/
+    clickbait/PR/rumor patterns, else None."""
+    h = (headline or "").strip()
+    if not h:
+        return "empty headline"
+    for pat, label in NOISE_HEADLINE_PATTERNS:
+        if pat.search(h):
+            return label
+    return None
+
+def _is_story_dup(sym, headline, st):
+    """True if a headline for `sym` overlaps >= STORY_OVERLAP_THR with a story
+    already evaluated or traded for `sym` within STORY_DEDUPE_H hours."""
+    tk = _title_tokens(headline or "")
+    if len(tk) < 3:
+        return False
+    now_t = time.time()
+    cutoff = now_t - STORY_DEDUPE_H * 3600
+    for rec in st.get("stories") or []:
+        if rec.get("sym") != sym or float(rec.get("ts") or 0) <= cutoff:
+            continue
+        ot = set(rec.get("tokens") or [])
+        if len(ot) < 3:
+            continue
+        if len(tk & ot) / min(len(tk), len(ot)) >= STORY_OVERLAP_THR:
+            return True
+    return False
+
+def _record_story(sym, headline, st):
+    tk = sorted(_title_tokens(headline or ""))
+    if len(tk) < 3:
+        return
+    stories = st.setdefault("stories", [])
+    stories.append({"sym": sym, "ts": round(time.time(), 1), "tokens": tk})
+    if len(stories) > 500:
+        st["stories"] = stories[-500:]
+
+def market_regime(snaps):
+    """Evaluate broad US equity tape via SPY & QQQ day change."""
+    spy = price_context("SPY", snaps) if snaps else {"px": 0, "day_chg_pct": 0.0}
+    qqq = price_context("QQQ", snaps) if snaps else {"px": 0, "day_chg_pct": 0.0}
+    spy_chg = spy["day_chg_pct"] if spy.get("px") else None
+    qqq_chg = qqq["day_chg_pct"] if qqq.get("px") else None
+    reasons = []
+    if spy_chg is not None and spy_chg <= SPY_FLOOR_PCT:
+        reasons.append(f"SPY {spy_chg:+.2f}% <= {SPY_FLOOR_PCT:+.2f}%")
+    if qqq_chg is not None and qqq_chg <= QQQ_FLOOR_PCT:
+        reasons.append(f"QQQ {qqq_chg:+.2f}% <= {QQQ_FLOOR_PCT:+.2f}%")
+    return {
+        "spy_chg_pct": spy_chg,
+        "qqq_chg_pct": qqq_chg,
+        "risk_off": bool(reasons),
+        "why": ("regime risk-off: " + ", ".join(reasons)) if reasons else None,
+    }
 
 def fetch_news(start_iso):
     """Headlines within the window. Server-side `start` filter PLUS client-side
@@ -517,26 +633,27 @@ def make_bracket(tp, sl):
 SYS_PROMPT = (
     "You are the entry catalyst classifier for a small LIVE INTRADAY US-equity news book "
     "(~$120, long-only, fractional shares, commission-free, FLAT BEFORE MARKET CLOSE). "
-    "You receive ONE news headline about ONE target stock (`symbol`) plus its price context. "
+    "You receive ONE news headline about ONE target stock (`symbol`), its price context, "
+    "and `market_regime` (SPY and QQQ day change). "
     "Decide whether this news is a FRESH, SPECIFIC, BULLISH catalyst for THAT target stock "
     "likely to drive further intraday LONG upside TODAY — not an already-priced-in move. "
     "TRADABLE catalysts: earnings/guidance beats, FDA/clinical approvals, confirmed M&A or "
-    "major signed contracts, concrete product/revenue announcements, substantive analyst "
-    "upgrades or price-target raises WITH a clear thesis, or direct positive company read-throughs "
-    "where the move is NOT yet exhausted. "
-    "REJECT (output action=\"no_trade\"): listicles, multi-stock roundups/recaps, vague or "
-    "unconfirmed rumors/speculation, headlines primarily about a DIFFERENT company, macro/industry "
-    "market-research reports, stale reprints (>2h old whose move already happened), negative "
-    "catalysts (long-only — downgrades/PT cuts/breaches/export curbs are no_trade), and stocks "
-    "whose reaction is already mostly priced in. "
-    "A stock DOWN 4%+ today is falling for a reason: only a rare HIGH-impact bullish override "
-    "is tradable there. "
-    "CONSISTENCY RULE (STRICT): If your rationale says the headline is vague, conditional, "
-    "speculative, indirect, a roundup, stale, or already priced in / extended, you MUST output "
-    "action=\"no_trade\". Never argue against a setup in your rationale and still output buy. "
+    "major signed customer revenue contracts, concrete near-term product launches, or "
+    "substantive upgrades/price-target raises from a NAMED Wall Street firm WITH a clear thesis. "
+    "REJECT (output action=\"no_trade\"): listicles, multi-stock roundups/recaps, first-person "
+    "opinion blogs or commentary, anonymous analyst clickbait (no named firm), PR stunts/records, "
+    "vague or unconfirmed rumors/speculation (could, good chance, reportedly weighing), headlines "
+    "primarily about a DIFFERENT company, macro/industry research reports, stale reprints (>2h old), "
+    "negative catalysts, and BALANCE-SHEET / CREDIT / CAPEX RISKS (vendor financing, customer "
+    "lease/debt guarantees, multi-year capital outlays, share dilution — these are COST/RISK "
+    "liabilities, NOT bullish catalysts). "
+    "CONSISTENCY RULE (STRICT): Code executes buys IMMEDIATELY at fixed sizing. NEVER argue "
+    "against a setup or add caveats like 'if momentum confirms', 'size small', 'wide spread risk', "
+    "vague, speculative, or priced-in and still output buy — if confirmation is needed, output no_trade. "
     "Take-profit and stop levels are computed by code — do NOT output target_pct or stop_pct. "
-    "Score confidence honestly from 0.00 to 1.00 as your estimated probability the catalyst is "
-    "genuinely actionable (avoid repeating the same habitual number on every call). "
+    "Calibrate confidence across the full range (avoid defaulting to 0.62 or 0.72): "
+    "no_trade 0.05-0.45; marginal buy 0.55-0.60; solid named-firm upgrade or signed deal 0.65-0.75; "
+    "rare blowout earnings/confirmed M&A/FDA approval 0.80-0.92. "
     "Reply STRICT JSON only: {\"action\":\"buy\"|\"no_trade\",\"confidence\":0.0-1.0,"
     "\"impact\":\"high\"|\"medium\"|\"low\",\"horizon_hours\":number,"
     "\"rationale\":\"<=200 chars\"}. "
@@ -544,13 +661,15 @@ SYS_PROMPT = (
 )
 
 def parse_decision(txt):
-    """Tolerant JSON extraction: direct parse -> outermost balanced-brace block
-    -> field-level regex. Truly garbage output still raises -> fail closed."""
+    """Strict JSON extraction: direct parse -> outermost balanced-brace JSON.
+    v14.0: removed regex field-parse fallback so malformed/truncated model output
+    ALWAYS fails closed to no_trade rather than executing live buys without a rationale."""
     txt = txt.strip()
     if txt.startswith("```"):
         txt = txt.strip("`")
         if txt.startswith("json"):
             txt = txt[4:]
+        txt = txt.strip()
     try:
         return json.loads(txt)
     except Exception:
@@ -580,21 +699,9 @@ def parse_decision(txt):
                         return json.loads(txt[s:i + 1])
                     except Exception:
                         break
-    def grab(pat):
-        m = re.search(pat, txt)
-        return m.group(1) if m else None
-    action = grab(r'"action"\s*:\s*"(buy|no_trade)"')
-    conf = grab(r'"confidence"\s*:\s*([0-9.]+)')
-    impact = grab(r'"impact"\s*:\s*"(high|medium|low)"')
-    if action and conf and impact:
-        return {"action": action, "confidence": float(conf), "impact": impact,
-                "target_pct": float(grab(r'"target_pct"\s*:\s*([0-9.]+)') or 0),
-                "stop_pct": float(grab(r'"stop_pct"\s*:\s*([0-9.]+)') or 0),
-                "horizon_hours": float(grab(r'"horizon_hours"\s*:\s*([0-9.]+)') or 24),
-                "rationale": "(field-parsed from malformed JSON)"}
-    raise ValueError(f"unparseable: {txt[:150]}")
+    raise ValueError(f"malformed JSON (fail-closed): {txt[:150]}")
 
-def halogen_decide(item, ctx, equity_usd, budget, sym=None):
+def halogen_decide(item, ctx, equity_usd, budget, sym=None, regime=None):
     target_sym = sym or (item.get("symbols") or [""])[0]
     try:
         age_min = round((time.time() - parse_iso(item["created_at"]).timestamp()) / 60, 1)
@@ -604,7 +711,12 @@ def halogen_decide(item, ctx, equity_usd, budget, sym=None):
         "symbol": target_sym, "headline": item["headline"],
         "summary": item["summary"], "source": item["source"],
         "news_age_min": age_min,
-        "price_context": ctx, "account_equity_usd": round(equity_usd, 2),
+        "price_context": ctx,
+        "market_regime": {
+            "spy_chg_pct": (regime or {}).get("spy_chg_pct"),
+            "qqq_chg_pct": (regime or {}).get("qqq_chg_pct"),
+        },
+        "account_equity_usd": round(equity_usd, 2),
         "leg_budget_usd": round(budget, 2),
     }, separators=(",", ":"))
     body = {"model": LLM_MODEL, "temperature": 0.2, "max_tokens": 300,
@@ -894,7 +1006,7 @@ def scan(eq, force=False, window_min=NEWS_WINDOW_MIN, is_open=True):
         rss_uniq.append(n)
         rss_toks.append(tk)
     news = news + rss_uniq
-    snaps = snapshots(UNIVERSE)
+    snaps = snapshots(UNIVERSE + [b for b in REGIME_BENCHMARKS if b not in UNIVERSE])
     movers = []
     for sym in UNIVERSE:
         ctx = price_context(sym, snaps)
@@ -903,7 +1015,9 @@ def scan(eq, force=False, window_min=NEWS_WINDOW_MIN, is_open=True):
     movers.sort(key=lambda r: -r[1])
     cands = []
     now_ts = time.time()
+    today_et = _today_et()
     exits = st.get("exits", {})
+    acted = st.get("acted", {})
     held = set(load_meta().keys())
     fresh_count = 0
     for n in news:
@@ -919,6 +1033,8 @@ def scan(eq, force=False, window_min=NEWS_WINDOW_MIN, is_open=True):
                 continue
             item_had_fresh = True
             if sym in held:
+                continue
+            if MAX_ENTRIES_PER_SYM_DAY and acted.get(sym) == today_et:
                 continue
             ex_rec = exits.get(sym)
             if ex_rec:
@@ -957,7 +1073,56 @@ def scan(eq, force=False, window_min=NEWS_WINDOW_MIN, is_open=True):
             "selected": [c["sym"] for c in cands[:MAX_LLM_CALLS]], "top": movers[:5]})
     return st, cands, snaps
 
+def manage_only():
+    """Fast 60-second exit-only pass (v14.0). Zero API calls when flat;
+    coordinates with the 5-minute cycle via non-blocking file lock."""
+    check_breaker()
+    if halted():
+        return {"halted": True, "mode": "manage"}
+    if not load_meta():
+        return {"skipped": "flat", "mode": "manage"}
+    with engine_lock(timeout_s=0.0) as locked:
+        if not locked:
+            return {"skipped": "lock busy", "mode": "manage"}
+        meta_before = load_meta()
+        if not meta_before:
+            return {"skipped": "flat", "mode": "manage"}
+        try:
+            clk = clock_info()
+        except Exception as e:
+            logrec({"event": "clock_err", "err": str(e)[:120], "mode": "manage"})
+            return {"skipped": "clock_err", "mode": "manage"}
+        if not clk["is_open"]:
+            return {"skipped": "market closed", "mode": "manage"}
+        eq = equity()
+        meta_after = manage(eq, clk=clk)
+        if clk["should_flat"] and meta_after:
+            n_closed = 0
+            mtc = clk.get("mins_to_close")
+            flat_label = (f"flat-by-close (<={FLAT_BEFORE_CLOSE_MIN}m to close, {mtc:.0f}m left)"
+                          if mtc is not None else "flat-by-close (15:50 ET rule)")
+            for sym, m in list(meta_after.items()):
+                if close_one(sym, m, flat_label):
+                    n_closed += 1
+            meta_after = load_meta()
+            logrec({"event": "flat_by_close", "n_closed": n_closed,
+                    "et": clk["now_et"].strftime("%H:%M"), "next_close": clk.get("next_close")})
+        closed_syms = sorted(set(meta_before.keys()) - set(meta_after.keys()))
+        if closed_syms:
+            try:
+                status(market_open=clk["is_open"])
+            except Exception as e:
+                logrec({"event": "stocks_status_err", "err": str(e)[:160]})
+        return {"mode": "manage", "open": len(meta_after), "closed": closed_syms, "equity": round(eq, 2)}
+
 def cycle():
+    with engine_lock(timeout_s=15.0) as locked:
+        if not locked:
+            logrec({"event": "perp_skip", "why": "engine lock busy"})
+            return {"skipped": "lock busy"}
+        return _cycle_locked()
+
+def _cycle_locked():
     check_breaker()
     if halted():
         logrec({"event": "perp_skip", "why": "halted (STOP or STOP_PERP)"})
@@ -1006,11 +1171,15 @@ def cycle():
     # not at 09:31 ET while opening settle still suppresses entries.
     prev_entries_open = load_news_state().get("last_open_state", False)
     window = 1080 if (entries_allowed and not prev_entries_open) else NEWS_WINDOW_MIN
+    snaps = {}
     try:
         st, cands, snaps = scan(eq, window_min=window, is_open=is_open)
     except Exception as e:
         logrec({"event": "news_scan_err", "err": str(e)[:200]})
         st, cands = load_news_state(), []
+
+    regime = market_regime(snaps)
+    out["regime"] = regime
 
     if not is_open:
         out["skipped"].append("market closed — entries at next open")
@@ -1022,6 +1191,9 @@ def cycle():
             why = f"entry cutoff passed ({clk.get('mins_to_close')}m to close)"
         out["skipped"].append(why)
         logrec({"event": "perp_no_trade", "why": why})
+    elif regime["risk_off"]:
+        out["skipped"].append(regime["why"])
+        logrec({"event": "perp_no_trade", "why": regime["why"]})
     elif len(meta) >= MAX_OPEN:
         out["skipped"].append(f"MAX_OPEN {MAX_OPEN} reached")
         logrec({"event": "perp_no_trade", "why": f"MAX_OPEN {MAX_OPEN} reached"})
@@ -1033,6 +1205,7 @@ def cycle():
                 cash = float(api("GET", "/v2/account").get("cash") or 0)
             except Exception:
                 cash = eq
+        today_et = _today_et()
         calls = 0
         for c in cands:
             if calls >= MAX_LLM_CALLS or len(load_meta()) >= MAX_OPEN:
@@ -1045,12 +1218,21 @@ def cycle():
             sym, item, ctx = c["sym"], c["item"], c["ctx"]
             seen_key = f"{item['id']}:{sym}"
             fails = []
+            if MAX_ENTRIES_PER_SYM_DAY and st.get("acted", {}).get(sym) == today_et:
+                fails.append(f"already entered {sym} today")
+            if _is_story_dup(sym, item["headline"], st):
+                fails.append(f"duplicate story (<{STORY_DEDUPE_H}h)")
+            nr = noise_headline_reason(item["headline"])
+            if nr:
+                fails.append(f"noise headline ({nr})")
             if ctx["spread_pct"] > MAX_SPREAD_PCT:
                 fails.append(f"spread {ctx['spread_pct']}% > {MAX_SPREAD_PCT}%")
             if ctx["px"] and ctx["ask"] and abs(ctx["ask"] / ctx["px"] - 1) * 100 > ASK_VS_LAST_PCT:
                 fails.append(f"ask deviates {abs(ctx['ask'] / ctx['px'] - 1) * 100:.2f}% from last")
             if ctx["quote_stale_s"] > QUOTE_STALE_S:
                 fails.append(f"quote stale {ctx['quote_stale_s']}s")
+            if ctx["day_chg_pct"] < MIN_DAY_CHG_PCT:
+                fails.append(f"no tape confirmation {ctx['day_chg_pct']}% < +{MIN_DAY_CHG_PCT}%")
             if ctx["day_chg_pct"] > CHASE_CAP_PCT:
                 fails.append(f"chase +{ctx['day_chg_pct']}% > {CHASE_CAP_PCT}%")
             if ctx["day_chg_pct"] < KNIFE_FLOOR_PCT:
@@ -1063,12 +1245,13 @@ def cycle():
                 continue
             calls += 1
             try:
-                ans = halogen_decide(item, ctx, eq, budget, sym=sym)
+                ans = halogen_decide(item, ctx, eq, budget, sym=sym, regime=regime)
             except Exception as e:
                 logrec({"event": "news_llm_err", "inst": sym, "err": str(e)[:200],
                         "headline": item["headline"]})
                 logrec({"event": "perp_no_trade", "inst": sym, "why": "LLM fail-closed"})
                 st["seen"][seen_key] = time.time()
+                _record_story(sym, item["headline"], st)
                 save_json(NEWS_STATE, st)
                 continue
             if ans["action"] == "buy":
@@ -1087,6 +1270,7 @@ def cycle():
                     "input_tokens": ans["input_tokens"], "output_tokens": ans["output_tokens"],
                     "n_pairs": 1, "rationale": ans["rationale"], "headline": item["headline"]})
             st["seen"][seen_key] = time.time()
+            _record_story(sym, item["headline"], st)
             save_json(NEWS_STATE, st)
             if ans["action"] != "buy":
                 logrec({"event": "perp_no_trade", "inst": sym, "why": ans["rationale"][:160]})
@@ -1106,6 +1290,8 @@ def cycle():
                 spent = open_one(sym, item, ctx, ans, eq, budget)
                 if spent:
                     cash = max(0.0, cash - float(spent))
+                    st.setdefault("acted", {})[sym] = today_et
+                    save_json(NEWS_STATE, st)
                     out["opened"].append(("long", sym))
             except Exception as e:
                 logrec({"event": "perp_entry_err", "inst": sym, "err": str(e)[:200],
@@ -1199,10 +1385,13 @@ def main():
     mode = next((a for a in sys.argv[1:] if not a.startswith("--")), "cycle")
     if mode == "status":
         print(json.dumps(status(), indent=1, default=str))
+    elif mode == "manage":
+        print(json.dumps(manage_only(), indent=1, default=str))
     elif mode == "scan":
         eq = equity()
         st, cands, snaps = scan(eq, force=True)
         print(json.dumps({"equity": round(eq, 2),
+                          "regime": market_regime(snaps),
                           "candidates": [{"sym": c["sym"], "headline": c["item"]["headline"],
                                           "ctx": c["ctx"]} for c in cands]}, indent=1))
     else:

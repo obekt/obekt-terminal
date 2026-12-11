@@ -35,7 +35,7 @@ Two pieces, both in this repo:
 
 | | What it does |
 |---|---|
-| **`engine/`** — the trader | **One live book.** `alpaca_stocks.py` (**LIVE**, v13.1-volbrackets) polls the **Alpaca News API + Yahoo per-ticker RSS** for fresh headlines on a 60-name liquid US-stock universe (30 mega-caps + 30 news-heavy mid/high-beta names; `>3`-symbol roundups filtered pre-LLM), asks a **self-hosted halogen** model for a *typed* JSON verdict (`action buy\|no_trade`, confidence, impact, horizon, rationale — catalyst classification only), and — only if deterministic code gates clear — buys **fractional shares long-only** and manages the exit itself (**TP/SL computed by code from the symbol's measured 14-session ATR** + trailing protection at 65% of TP + 6h time exit + dynamic flat-everything ≤10m before `clock.next_close`). **Risk lives in code, never in the model:** the LLM never sizes a position, never sets a bracket, and never overrides a gate; any model error fails closed to `no_trade`. The retired OKX engines (`okx_perp.py` X-Perps, `okx_jev.py` spot EUR, `okx_mom.py` fade) stay in the tree as honest history and as a library the deck still reads. |
+| **`engine/`** — the trader | **One live book.** `alpaca_stocks.py` (**LIVE**, v14.0-regimegate) polls the **Alpaca News API + Yahoo per-ticker RSS** for fresh headlines on a 60-name liquid US-stock universe (+ SPY/QQQ regime benchmarks; `>3`-symbol roundups, opinion/clickbait/PR/rumor headlines, and 48h duplicate stories filtered pre-LLM), asks a **self-hosted halogen** model for a strict *typed* JSON verdict (`action buy\|no_trade`, confidence, impact, horizon, rationale — catalyst classification only; credit/capex risks rejected; malformed JSON fails closed), and — only if deterministic code gates clear (broad-tape regime `SPY > −1.0%` & `QQQ > −1.25%`, tape confirmation `+0.5%` to `+3.5%`, 1 entry/symbol/day) — buys **fractional shares long-only** and manages the exit itself (**TP/SL computed by code from the symbol's measured 14-session ATR**, SL 0.7–3.0% / TP 1.05–4.5% + trailing protection at 55% of TP + **60s file-locked `manage` exit polling** + 6h time exit + dynamic flat-everything ≤10m before `clock.next_close`). **Risk lives in code, never in the model:** the LLM never sizes a position, never sets a bracket, and never overrides a gate; any model error fails closed to `no_trade`. The retired OKX engines (`okx_perp.py` X-Perps, `okx_jev.py` spot EUR, `okx_mom.py` fade) stay in the tree as honest history and as a library the deck still reads. |
 | **`terminal/`** — the observation deck | A **Bloomberg-style text UI** (pure HTML/CSS/JS, no framework) that reads the engine's raw logs and renders them: an always-visible open-position badge, the live stocks book, equity curve, selectivity funnel, decision scatter, the exact headline + price context the model saw, a candlestick replay of every trade, and a **local LLM** writing the desk commentary. Stocks-first; the retired crypto books live in one collapsed block at the bottom. **Nothing is clickable except the trade replay** — it is observation only, by design. |
 
 The thesis, in one line: **a self-hosted typed decision-model chooses, deterministic code enforces risk, a local LLM explains, and a human watches — none of them parse each other's prose.**
@@ -57,7 +57,7 @@ Every number below is real, pulled live from the running engine. Including the l
 </tr>
 </table>
 
-And the piece that makes people lean in — **click any closed trade in the ledger** and you get a full **decision replay**: the candlestick chart with entry/exit + TP/SL marked, the model's vote and rationale, the exact headline + price context it was shown, the pre-entry gauntlet it survived, the full lifecycle timeline, the ledger outcome, and a one-line LLM post-mortem. The live stocks book has closed real trades (the v12 era: 34 closes, net −$0.09 — replaced at its kill-gate by v13), and every ledger row links to its replay. The 500+ retired OKX dossiers are retained in `sample_data/dossiers/` (the retired books themselves are shown as collapsed summaries).
+And the piece that makes people lean in — **click any closed trade in the ledger** and you get a full **decision replay**: the candlestick chart with entry/exit + TP/SL marked, the model's vote and rationale, the exact headline + price context it was shown, the pre-entry gauntlet it survived, the full lifecycle timeline, the ledger outcome, and a one-line LLM post-mortem. The live stocks book has closed 86 real trades across v11/v12 (`38` closes, `+$0.31`) and v13 (`48` closes, `+$0.35`; v13.1 alone `40` closes, `−$0.24` after a Dec 10 macro sell-off — replaced by v14.0-regimegate), and every ledger row links to its replay. The 500+ retired OKX dossiers are retained in `sample_data/dossiers/` (the retired books themselves are shown as collapsed summaries).
 
 ---
 
@@ -65,7 +65,7 @@ And the piece that makes people lean in — **click any closed trade in the ledg
 
 The system has **one live book** (Alpaca US stocks) and **two retired books** (OKX X-Perps and spot EUR) kept as frozen history.
 
-- **US STOCKS** (`engine/alpaca_stocks.py`, v13.1-volbrackets) — **LIVE**. News-driven,
+- **US STOCKS** (`engine/alpaca_stocks.py`, v14.0-regimegate) — **LIVE**. News-driven,
   **LONG-ONLY**, fractional shares, USD cash, **no leverage** at this equity
   (leverage needs $2k under Alpaca's intraday framework; shorting needs margin
   approval). **Commission-free** stocks — the only trading costs are a tiny
@@ -89,33 +89,36 @@ blind edge** (post-news 4h absolute move 1.01% vs a 1.48% unconditional baseline
 So the hypothesis is not "news moves stocks" — it is that **the LLM catalyst
 filter** (separating genuine high-impact catalysts from routine noise) is where
 any edge has to come from. That is unproven. Every algorithm version launches with a
-**pre-registered kill-gate: 30 closed trades OR 7 days, whichever first; live
+**pre-registered kill-gate: 30 closed trades OR 14 calendar days, whichever first; live
 realized net ≤ 0 → replace the algorithm** (the operator's standing rule: failed
 algorithms get replaced, not silently stopped). **The gate is real, not
 decorative:** the first intraday version (v12.0) hit it on 2026-11-25 — 34
 closes, net −$0.09, a 53% stop-out rate from fixed 0.8% stops sitting inside
 the noise band — and was replaced by **v13.0-volbrackets** (patched to
-**v13.1-volbrackets** on 2026-11-27 after a live audit fixed half-day early-close
-handling, ATR bar sort order, opening-bell settle, multi-symbol targeting,
-revenge re-entry lockouts, chase cap, and trailing protection).
+**v13.1-volbrackets** on 2026-11-27). After 40 live closes on v13.1 finished at
+**−$0.24 (PF 0.98)** following a single −$2.50 Fed-hike sell-off session on
+2026-12-10, a full 86-trade audit replaced it on 2026-12-11 with
+**v14.0-regimegate** (broad-tape SPY/QQQ risk-off gate, +0.5% positive tape
+confirmation, strict fail-closed JSON with no regex fallback, pre-LLM clickbait/roundup/op-ed
+filter, credit/capex prompt hardening, 48h cross-cycle story dedupe, 1 entry/symbol/day,
+uncapped 0.7–3.0% ATR stops, and a 60s file-locked exit-only poll).
 
 ```
-   every 5 minutes, unattended (entries only in regular market hours):
+   every 5m cycle (+ 60s file-locked manage exit poll while open):
    ┌─────────────────────────────────────────────────────────────┐
    │ 1. SCAN      Alpaca News API + Yahoo RSS · fresh ≤90m       │
-   │              (18h sweep at 09:45 ET) · 60-name universe     │
-   │ 2. FILTER    drop >3-sym roundups · per-(id,sym) seen       │  ← deterministic code
-   │              60m TP / 240m SL cooldown · no pyramiding      │
-   │ 3. PRE-GATE  ask-vs-last ≤2.5% · quote ≤90s · spread guard  │     before any LLM call
-   │              chase ≤+3.5% day · knife ≥−9% day              │
-   │ 4. DECIDE    halogen → typed JSON: action buy|no_trade,     │  ← self-hosted, $0 marginal
-   │              confidence, impact, horizon (catalyst only)    │     fails closed to no_trade
+   │              (18h sweep at 09:45 ET) · 60 names + SPY/QQQ   │
+   │ 2. FILTER    drop >3-sym roundups, op-ed/clickbait/PR/rumor │  ← deterministic code
+   │              48h story dedupe · 1/sym/day · 60m/240m CD     │
+   │ 3. PRE-GATE  regime SPY >−1.0% & QQQ >−1.25% · tape +0.5%   │     before any LLM call
+   │              to +3.5% · ask-vs-last ≤2.5% · quote ≤90s      │
+   │ 4. DECIDE    halogen → STRICT JSON: action buy|no_trade,    │  ← self-hosted, $0 marginal
+   │              conf, impact, horizon (malformed fails closed) │     sees SPY/QQQ regime
    │ 5. VETO      conf ≥0.55 · impact ≠ low · MAX_OPEN 3 slots   │  ← code owns risk
-   │              deep dip ≤−4% needs high impact + conf ≥0.70   │
    │ 6. SIZE      min(equity×0.96/3, cash×0.96) · decremented    │
-   │              TP/SL from 14-session ATR (sort=desc, split)   │
+   │              TP/SL from 14d ATR (SL 0.7–3.0%, TP 1.05–4.5%) │
    │ 7. EXECUTE   market order · 09:45 ET → next_close − 30m     │
-   │ 8. MANAGE    broker NBBO px · TP/SL + trail@65%TP · 6h exit │  ← dynamic next_close − 10m
+   │ 8. MANAGE    60s NBBO exit poll · TP/SL + trail@55%TP · 6h  │  ← dynamic next_close − 10m
    │              FLAT ≤10m to close · −8% breaker (UTC clear)   │     handles half-days
    └─────────────────────────────────────────────────────────────┘
                           │
@@ -382,7 +385,7 @@ This repo contains **no keys, no credentials, and no personal infrastructure**. 
 ## The boring but important part
 
 - **Not financial advice.** Not investment advice. Not a signal service. Not a product. An experiment, published as-is.
-- **It has lost money, and may again.** The retired OKX X-Perp book finished **−$26.68** (426 closes, 40.8% win rate) and the spot EUR book **−€21.03** (132 trades, profit factor 0.62). The live stocks book has **no demonstrated edge yet**: its first intraday version (v12) closed 34 trades at net **−$0.09** and was replaced at its pre-registered kill-gate (30 closes or 7 days, net ≤ 0 → replace) by v13. We show the real numbers because fake ones would be a lie.
+- **It has lost money, and may again.** The retired OKX X-Perp book finished **−$26.68** (426 closes, 40.8% win rate) and the spot EUR book **−€21.03** (132 trades, profit factor 0.62). The live stocks book has **no demonstrated edge yet**: v12 closed 34 trades at **−$0.09**, and v13.1 closed 40 trades at **−$0.24** (PF 0.98) before being replaced by **v14.0-regimegate** (pre-registered kill-gate: 30 closes or 14 calendar days, net ≤ 0 → replace). We show the real numbers because fake ones would be a lie.
 - **You are responsible.** If you point this at a funded account, every fill, every loss, and every consequence is yours alone.
 - **No warranty.** MIT-licensed, zero warranty, zero liability. See [LICENSE](LICENSE) and [DISCLAIMER.md](DISCLAIMER.md).
 - **Do your own research.** Then do more. Then assume you're still missing something.

@@ -106,16 +106,20 @@ def _live_params():
     transcribe. Defaults below mirror the stocks engine's declared constants
     and are used ONLY if the source file is unreadable."""
     fname = LIVE_ENGINE
-    defaults = {"CONF_FLOOR": 0.55, "MAX_OPEN": 3, "MAX_NOTIONAL_FRAC": 0.98,
+    defaults = {"CONF_FLOOR": 0.55, "MAX_OPEN": 3, "MAX_NOTIONAL_FRAC": 0.96,
                 "MAX_NOTIONAL_USD": 500.0, "MAX_SPREAD_PCT": 10.0,
                 "ASK_VS_LAST_PCT": 2.5, "QUOTE_STALE_S": 90,
+                "SPY_FLOOR_PCT": -1.0, "QQQ_FLOOR_PCT": -1.25,
+                "MIN_DAY_CHG_PCT": 0.5,
                 "CHASE_CAP_PCT": 3.5, "KNIFE_FLOOR_PCT": -9.0,
                 "DEEP_DIP_PCT": -4.0, "DEEP_DIP_CONF": 0.70,
-                "ATR_SESSIONS": 14, "ATR_SL_FRAC": 0.35, "ATR_FALLBACK_SL": 1.2,
-                "TP_MIN": 1.0, "TP_MAX": 3.0, "SL_MIN": 0.6, "SL_MAX": 2.0,
-                "TP_SL_RATIO": 1.5, "MAX_HOLD_H": 6.0, "DAILY_LOSS_PCT": 8.0,
+                "ATR_SESSIONS": 14, "ATR_SL_FRAC": 0.35, "ATR_FALLBACK_SL": 1.4,
+                "TP_MIN": 1.05, "TP_MAX": 4.5, "SL_MIN": 0.7, "SL_MAX": 3.0,
+                "TP_SL_RATIO": 1.5, "TRAIL_ARM_FRAC": 0.55,
+                "MAX_HOLD_H": 6.0, "DAILY_LOSS_PCT": 8.0,
                 "NEWS_WINDOW_MIN": 90, "MAX_LLM_CALLS": 8, "COOLDOWN_MIN": 60,
-                "SL_COOLDOWN_MIN": 240, "OPEN_SETTLE_MIN": 15,
+                "SL_COOLDOWN_MIN": 240, "STORY_DEDUPE_H": 48,
+                "MAX_ENTRIES_PER_SYM_DAY": 1, "OPEN_SETTLE_MIN": 15,
                 "SELL_REG_FEE_RATE": 0.00003, "HEARTBEAT_S": 1800}
     try:
         src = open(os.path.join(BASE, fname)).read(65536)
@@ -1930,28 +1934,33 @@ def build_commentary(jev_latest, stats, equity, news, sentiment, trips, position
     _ver = _versions().get("stocks") or "unknown"
     _engine_desc = (
         "The engine (alpaca_stocks.py, " + _ver + "): NEWS is the signal. Each 5-min cycle polls the "
-        "Alpaca News API for fresh headlines (<=" + str(int(_p.get("NEWS_WINDOW_MIN") or 90)) + " min old) on a fixed "
-        + str(len(_stocks_universe()) or 30) + "-name US-stock universe; "
-        "fresh headlines become candidates. The self-hosted halogen-qwen3.8-flash-next LLM reads ONE "
-        "headline + summary + price context per candidate and returns TYPED JSON "
+        "Alpaca News API + Yahoo per-ticker RSS for fresh headlines (<=" + str(int(_p.get("NEWS_WINDOW_MIN") or 90)) + " min old) on a fixed "
+        + str(len(_stocks_universe()) or 60) + "-name US-stock universe; "
+        "fresh headlines become candidates after deterministic pre-filters (<=3 tagged symbols, "
+        "roundup/op-ed/clickbait/PR/rumor rejection, " + str(int(_p.get("STORY_DEDUPE_H") or 48)) + "h cross-cycle story dedupe, "
+        "and max " + str(int(_p.get("MAX_ENTRIES_PER_SYM_DAY") or 1)) + " entry per symbol per trading day). "
+        "The self-hosted halogen-qwen3.8-flash-next LLM reads ONE headline + summary + price context "
+        "+ broad market regime (SPY/QQQ day change) per candidate and returns STRICT TYPED JSON "
         "{action: buy|no_trade, confidence, impact, horizon_hours, rationale} — catalyst "
         "classification ONLY; exit levels are NOT model outputs. "
-        "Any transport/parse/schema failure FAILS CLOSED to no_trade. The LLM never sizes positions "
-        "and never overrides a gate — CODE owns risk: regular-market-hours clock (09:30-16:00 ET), "
-        "spread/staleness/ask-vs-last gates, chase guard (no buying a name already +"
-        + fmt_pct(_p.get("CHASE_CAP_PCT"), 7) + "% on the day) "
-        "and knife floor (no catching " + fmt_pct(_p.get("KNIFE_FLOOR_PCT"), -9) + "% days), "
+        "Any transport, malformed-JSON, or schema failure FAILS CLOSED to no_trade (no regex fallback). "
+        "The LLM never sizes positions and never overrides a gate — CODE owns risk: regular-market-hours clock (09:30-16:00 ET), "
+        "broad-tape risk-off gate (blocks new longs when SPY <= " + fmt_pct(_p.get("SPY_FLOOR_PCT"), -1.0)
+        + "% or QQQ <= " + fmt_pct(_p.get("QQQ_FLOOR_PCT"), -1.25) + "%), "
+        "spread/staleness/ask-vs-last gates, positive tape confirmation (day change >= +"
+        + fmt_pct(_p.get("MIN_DAY_CHG_PCT"), 0.5) + "%) and chase guard (<= +"
+        + fmt_pct(_p.get("CHASE_CAP_PCT"), 3.5) + "% on the day), "
         "confidence >= " + fmt_pct(_p.get("CONF_FLOOR"), 0.55) + " and impact not low, "
-        "deep-dip rule (day change <= " + fmt_pct(_p.get("DEEP_DIP_PCT"), -4) + "% needs impact=high and conf >= "
-        + fmt_pct(_p.get("DEEP_DIP_CONF"), 0.70) + "), "
         "60m post-TP / 240m post-SL re-entry cooldown and no pyramiding (a held symbol is never re-entered), "
         "MAX_OPEN=" + str(int(_p.get("MAX_OPEN") or 3)) + " slots, cash-clamped fractional sizing "
         "(min(equity*" + fmt_pct(_p.get("MAX_NOTIONAL_FRAC"), 0.96) + "/" + str(int(_p.get("MAX_OPEN") or 3)) + ", cash*" + fmt_pct(_p.get("MAX_NOTIONAL_FRAC"), 0.96) + ") per leg, decremented per fill), "
         "TP/SL brackets COMPUTED BY CODE from the symbol's measured " + str(int(_p.get("ATR_SESSIONS") or 14)) + "-session completed daily ATR (sort=desc, split-adjusted) "
-        "(SL = " + fmt_pct(_p.get("ATR_SL_FRAC"), 0.35) + " x ATR%, clamped " + fmt_pct(_p.get("SL_MIN"), 0.6) + "-"
-        + fmt_pct(_p.get("SL_MAX"), 2.0) + "%; TP = " + fmt_pct(_p.get("TP_SL_RATIO"), 1.5) + " x SL, clamped "
-        + fmt_pct(_p.get("TP_MIN"), 1.0) + "-" + fmt_pct(_p.get("TP_MAX"), 3.0) + "%) plus trailing protection at 65% of TP — fractional orders cannot carry "
-        "server-side brackets, so the engine polls using broker NBBO current_price; " + str(int(_p.get("MAX_HOLD_H") or 6)) + "h time exit, "
+        "(SL = " + fmt_pct(_p.get("ATR_SL_FRAC"), 0.35) + " x ATR%, clamped " + fmt_pct(_p.get("SL_MIN"), 0.7) + "-"
+        + fmt_pct(_p.get("SL_MAX"), 3.0) + "%; TP = " + fmt_pct(_p.get("TP_SL_RATIO"), 1.5) + " x SL, clamped "
+        + fmt_pct(_p.get("TP_MIN"), 1.05) + "-" + fmt_pct(_p.get("TP_MAX"), 4.5) + "%) plus trailing protection at "
+        + str(int(round(float(_p.get("TRAIL_ARM_FRAC") or 0.55) * 100))) + "% of TP — fractional orders cannot carry "
+        "server-side brackets, so a dedicated 60s exit-only timer polls broker NBBO current_price whenever positions are open; "
+        + str(int(_p.get("MAX_HOLD_H") or 6)) + "h time exit, "
         "15m opening settle (no entries or time-exits before 09:45 ET), dynamic close cutoffs from /v2/clock next_close "
         "(no entries <=30m to close, FLAT EVERYTHING <=10m to close — handles half-days automatically), -"
         + fmt_pct(_p.get("DAILY_LOSS_PCT"), 8) + "% daily equity "
@@ -1959,11 +1968,10 @@ def build_commentary(jev_latest, stats, equity, news, sentiment, trips, position
         "LONG-ONLY, commission-free stocks (tiny sell-side SEC/TAF regulatory fee on closes), "
         "fractional shares, small experimental capital (live_equity.capital_put_in is authoritative). "
         "Honest EV: no demonstrated edge yet — the "
-        "OKX fade edge was venue-specific and does NOT transfer; this is a fresh hypothesis with a "
-        "pre-registered kill-gate (30 closed trades OR 7 days, whichever first; live realized net "
-        "<= 0 -> replace the algorithm, per the operator's standing rule). The previous version "
-        "v12.0-intraday hit that gate on 2026-11-25 (34 closes, net -$0.09) and was replaced by "
-        "this " + _ver + " engine.\n\n"
+        "OKX fade edge was venue-specific and does NOT transfer; prior stock versions v12 (34 closes, -$0.09) "
+        "and v13.1 (40 closes, -$0.24 after Dec 10 Fed-hike sell-off) were replaced per the operator's standing rule. "
+        "This " + _ver + " release carries a pre-registered kill-gate (30 closed trades OR 14 calendar days, whichever first; "
+        "live realized net <= 0 -> replace).\n\n"
     )
     perp_open = [{
         "book": "STOCKS", "inst": p.get("inst"), "side": p.get("side"),
