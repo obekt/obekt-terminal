@@ -180,7 +180,7 @@ SELL_REG_FEE_RATE = 0.00003  # SEC+TAF estimate on sells (commission-free venue)
 HEARTBEAT_S = 1800
 
 LLM_URL = os.environ.get("LLM_URL", "https://chat.obekt.com/v1/chat/completions")
-LLM_MODEL = os.environ.get("LLM_MODEL", "halogen-qwen3.8-flash-next")
+LLM_MODEL = os.environ.get("LLM_MODEL", "qwen4-35b-a3b")
 
 def llm_key():
     k = os.environ.get("LLM_KEY") or os.environ.get("LITELLM_MASTER_KEY")
@@ -719,14 +719,15 @@ def halogen_decide(item, ctx, equity_usd, budget, sym=None, regime=None):
         "account_equity_usd": round(equity_usd, 2),
         "leg_budget_usd": round(budget, 2),
     }, separators=(",", ":"))
-    body = {"model": LLM_MODEL, "temperature": 0.2, "max_tokens": 300,
+    body = {"model": LLM_MODEL, "temperature": 0.2, "max_tokens": 1024,
+            "reasoning_effort": "low",
             "messages": [{"role": "system", "content": SYS_PROMPT},
                          {"role": "user", "content": user}]}
     req = urllib.request.Request(LLM_URL, data=json.dumps(body).encode(), headers={
         "Content-Type": "application/json", "Authorization": f"Bearer {llm_key()}"})
     with urllib.request.urlopen(req, timeout=90) as r:
         d = json.loads(r.read().decode())
-    txt = d["choices"][0]["message"]["content"].strip()
+    txt = (d["choices"][0]["message"].get("content") or "").strip()
     ans = parse_decision(txt)
     assert ans.get("action") in ("buy", "no_trade"), f"bad action: {str(ans)[:120]}"
     conf = float(ans.get("confidence"))
@@ -1247,8 +1248,8 @@ def _cycle_locked():
             try:
                 ans = halogen_decide(item, ctx, eq, budget, sym=sym, regime=regime)
             except Exception as e:
-                logrec({"event": "news_llm_err", "inst": sym, "err": str(e)[:200],
-                        "headline": item["headline"]})
+                logrec({"event": "news_llm_err", "inst": sym, "model": LLM_MODEL,
+                        "err": str(e)[:200], "headline": item["headline"]})
                 logrec({"event": "perp_no_trade", "inst": sym, "why": "LLM fail-closed"})
                 st["seen"][seen_key] = time.time()
                 _record_story(sym, item["headline"], st)
@@ -1257,7 +1258,8 @@ def _cycle_locked():
             if ans["action"] == "buy":
                 tp, sl, atr = vol_brackets(sym)
                 ans["target_pct"], ans["stop_pct"], ans["atr_pct"] = tp, sl, atr
-            logrec({"event": "perp_jev", "choice": f"buy_{sym}" if ans["action"] == "buy" else "no_trade",
+            logrec({"event": "perp_jev", "model": LLM_MODEL,
+                    "choice": f"buy_{sym}" if ans["action"] == "buy" else "no_trade",
                     "chosen_inst": sym if ans["action"] == "buy" else None,
                     "chosen_side": "long" if ans["action"] == "buy" else None,
                     "conf": ans["conf"], "noul": ans["conf"],

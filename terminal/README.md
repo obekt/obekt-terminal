@@ -74,7 +74,7 @@ Organized into four hash-routed tabs (`#overview`, `#analytics`, `#engine`, `#hi
 - **Hero strip** — live equity (USD), stocks return % (trades & base), win rate & profit factor, open position/slots, today's P&L & cycle count.
 - **Lifetime signed-ledger banner** — honest all-time equity trajectory across venue changes, linking to `History` and `/verify`.
 - **Cumulative realized P&L curve** — SVG area/line chart with peak/trough and live return.
-- **Open positions & latest model call** — active slots (or honest flat status), plus the latest halogen vote, confidence bar, impact, headline, and rationale.
+- **Open positions & latest model call** — active slots (or honest flat status), plus the latest model vote, confidence bar, impact, headline, and rationale.
 - **AI desk note** — the local LLM's concise read of the tape + live session activity strip.
 - **Closed trade ledger** — **click any row → full decision replay modal**.
 

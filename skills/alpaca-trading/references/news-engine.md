@@ -58,7 +58,7 @@ entry/symbol/day, TP 1–5 / SL 0.8–3, conf 0.60) — kept for reference.
    window. A transient `start`-returns-0-rows failure is possible; the client
    re-filter + a no-start probe distinguish API outage from a genuinely quiet
    tape before touching the fetch logic.
-4. LLM decision (≤8 calls/cycle): halogen via chat.obekt.com/v1, temp ~0.2,
+4. LLM decision (≤8 calls/cycle): `qwen4-35b-a3b` via chat.obekt.com/v1, temp ~0.2,
    strict-JSON system prompt. Schema: action buy|no_trade, confidence 0–1,
    impact high|medium|low, horizon_hours, rationale. NO target/stop — exit
    geometry is code-computed from measured volatility (see step 7).

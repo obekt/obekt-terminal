@@ -46,7 +46,7 @@ LIVE_ENGINE = "alpaca_stocks.py"
 # Desk-commentary LLM: ANY OpenAI-compatible chat-completions endpoint works —
 # a local model (llama.cpp / LM Studio / vLLM), or a cheap hosted relay.
 LLM_URL = os.environ.get("TERMINAL_LLM_URL", "http://localhost:1234/v1/chat/completions")
-LLM_MODEL = os.environ.get("TERMINAL_LLM_MODEL", "qwen3-flash")
+LLM_MODEL = os.environ.get("TERMINAL_LLM_MODEL", "qwen4-35b-a3b")
 LLM_KEY_ENV = os.environ.get("TERMINAL_LLM_KEY_ENV", "TERMINAL_LLM_API_KEY")
 COMMENTARY_MIN_INTERVAL_S = 300      # never call LLM more often than this
 COMMENTARY_MAX_AGE_S = 900           # force refresh if inputs changed and this old
@@ -174,6 +174,21 @@ def _stocks_universe():
     except Exception:
         pass
     return []
+
+
+def _live_llm_model():
+    """Decision model parsed from the LIVE engine source (single source of truth)."""
+    try:
+        src = open(os.path.join(BASE, LIVE_ENGINE)).read(65536)
+        m = re.search(r'^LLM_MODEL\s*=\s*os\.environ\.get\([^,]+,\s*["\']([^"\']+)["\']\)', src, re.M)
+        if m:
+            return m.group(1)
+        m = re.search(r'^LLM_MODEL\s*=\s*["\']([^"\']+)["\']', src, re.M)
+        if m:
+            return m.group(1)
+    except Exception:
+        pass
+    return LLM_MODEL
 
 
 def _engine_bars(fname="okx_jev.py"):
@@ -456,7 +471,8 @@ ENGINE = {
     "venue": "ALPACA · US STOCKS",
     "cycle_s": 300,
     "quote": "USD",
-    "decision_model": "halogen-qwen3.8-flash-next — typed JSON news decisions (deterministic code gates own risk)",
+    "decision_model_name": _live_llm_model(),
+    "decision_model": _live_llm_model() + " — typed JSON news decisions (deterministic code gates own risk)",
     "desk_model": LLM_MODEL,
     "mode": "LIVE CAPITAL — FULLY AUTONOMOUS — LONG-ONLY (NEWS-DRIVEN)",
     "okx_book": {
@@ -1091,10 +1107,9 @@ def build_funnel(events, universe):
             u = e.get("usage") or {}
             tok_in += u.get("input_tokens") or 0
             tok_out += u.get("output_tokens") or 0
-            # stocks-era calls carry engine="stocks" and no model field — they
-            # are ALL self-hosted halogen ($0). Without this branch every live
-            # call would be miscounted as paid legacy TypeSafe spend.
-            if str(e.get("model") or "").startswith("halogen") or e.get("engine") == "stocks":
+            # stocks-era calls carry engine="stocks" — they are ALL self-hosted ($0).
+            # Without this branch every live call would be miscounted as paid legacy TypeSafe spend.
+            if str(e.get("model") or "").startswith(("halogen", "qwen")) or e.get("engine") == "stocks":
                 halogen_calls += 1
                 if (ts or "").startswith(today):
                     halogen_calls_today += 1
@@ -1364,13 +1379,14 @@ def make_debrief(dossier):
         body = json.dumps({
             "model": LLM_MODEL,
             "messages": [{"role": "user", "content": prompt}],
-            "max_tokens": 120, "temperature": 0.4,
+            "max_tokens": 300, "temperature": 0.4,
+            "reasoning_effort": "none",
         }).encode()
         req = urllib.request.Request(LLM_URL, data=body, headers={
             "Content-Type": "application/json", "Authorization": "Bea" + "rer " + key})
         with urllib.request.urlopen(req, timeout=25) as r:
             resp = json.loads(r.read().decode())
-        txt = resp["choices"][0]["message"]["content"].strip().strip('"').strip("'")
+        txt = (resp["choices"][0]["message"].get("content") or "").strip().strip('"').strip("'")
         txt = txt.splitlines()[0].strip() if txt else None
         if txt and len(txt) > 160:
             txt = txt[:157].rsplit(" ", 1)[0] + "..."
@@ -1932,6 +1948,7 @@ def build_commentary(jev_latest, stats, equity, news, sentiment, trips, position
     # never transcribed (the OKX era proved transcription drifts).
     _p = _live_params()
     _ver = _versions().get("stocks") or "unknown"
+    _dec_model = _live_llm_model()
     _engine_desc = (
         "The engine (alpaca_stocks.py, " + _ver + "): NEWS is the signal. Each 5-min cycle polls the "
         "Alpaca News API + Yahoo per-ticker RSS for fresh headlines (<=" + str(int(_p.get("NEWS_WINDOW_MIN") or 90)) + " min old) on a fixed "
@@ -1939,7 +1956,7 @@ def build_commentary(jev_latest, stats, equity, news, sentiment, trips, position
         "fresh headlines become candidates after deterministic pre-filters (<=3 tagged symbols, "
         "roundup/op-ed/clickbait/PR/rumor rejection, " + str(int(_p.get("STORY_DEDUPE_H") or 48)) + "h cross-cycle story dedupe, "
         "and max " + str(int(_p.get("MAX_ENTRIES_PER_SYM_DAY") or 1)) + " entry per symbol per trading day). "
-        "The self-hosted halogen-qwen3.8-flash-next LLM reads ONE headline + summary + price context "
+        "The self-hosted " + _dec_model + " LLM reads ONE headline + summary + price context "
         "+ broad market regime (SPY/QQQ day change) per candidate and returns STRICT TYPED JSON "
         "{action: buy|no_trade, confidence, impact, horizon_hours, rationale} — catalyst "
         "classification ONLY; exit levels are NOT model outputs. "
@@ -2129,7 +2146,7 @@ def build_commentary(jev_latest, stats, equity, news, sentiment, trips, position
         "live_decision.ts against trading_state.status_ts_utc — if live_decision is from an earlier session/day, "
         "refer to it as the last prior-session call rather than today's action. "
         "The strategy is NEWS-DRIVEN: fresh stock-news headlines (Alpaca News API + Yahoo RSS) are the signal; "
-        "the self-hosted halogen LLM returns strict typed JSON buy/no_trade decisions with confidence and "
+        "the self-hosted " + _dec_model + " LLM returns strict typed JSON buy/no_trade decisions with confidence and "
         "impact (catalyst classification only — malformed JSON fails closed, and it does NOT set exit levels); "
         "deterministic CODE gates own all risk (SPY/QQQ broad-tape regime gate, pre-LLM clickbait/roundup/op-ed "
         "filter + 48h story dedupe, spread/staleness, +0.5% positive tape confirmation & <=3.5% chase cap, "
@@ -2150,7 +2167,7 @@ def build_commentary(jev_latest, stats, equity, news, sentiment, trips, position
         "Keys prefixed retired_ (retired_okx_record, retired_spot_last_call, retired_spot_record, "
         "retired_spot_stats, retired_spot_equity_series, recent_trades_retired_spot) are FROZEN "
         "HISTORY. Never present a retired call or record as the latest decision or current intent. "
-        "When you refer to 'the latest decision', mean live_decision (the halogen news call). "
+        "When you refer to 'the latest decision', mean live_decision (the " + _dec_model + " news call). "
         "If live_decision has no inst, the model chose no_trade and the engine is standing aside — "
         "that is a real, correct state, not missing data. Few or zero trades in a day is normal "
         "gate selectivity (fresh high-impact news is rare), not a mode change. "
@@ -2174,14 +2191,17 @@ def build_commentary(jev_latest, stats, equity, news, sentiment, trips, position
         body = json.dumps({
             "model": LLM_MODEL,
             "messages": [{"role": "user", "content": prompt}],
-            "max_tokens": 400, "temperature": 0.4,
+            "max_tokens": 600, "temperature": 0.4,
+            "reasoning_effort": "none",
         }).encode()
         req = urllib.request.Request(LLM_URL, data=body, headers={
             "Content-Type": "application/json", "Authorization": "Bea" + "rer " + key})
         with urllib.request.urlopen(req, timeout=60) as r:
             resp = json.loads(r.read().decode())
-        txt = resp["choices"][0]["message"]["content"].strip()
+        txt = (resp["choices"][0]["message"].get("content") or "").strip()
         txt = re.sub(r"^```(json)?|```$", "", txt, flags=re.M).strip()
+        if not txt.startswith("{") and "{" in txt and "}" in txt:
+            txt = txt[txt.find("{"):txt.rfind("}") + 1]
         out = json.loads(txt)
         if not isinstance(out.get("desk_note"), str):
             raise ValueError("bad shape")
@@ -2590,6 +2610,10 @@ def build():
     # the 30s TTL cache keeps the re-parse cheap.
     ENGINE["version"] = _engine_version()
     ENGINE["header"] = _engine_header()
+    _dm = _live_llm_model()
+    ENGINE["decision_model_name"] = _dm
+    ENGINE["decision_model"] = _dm + " — typed JSON news decisions (deterministic code gates own risk)"
+    ENGINE["desk_model"] = LLM_MODEL
     ENGINE["spot_book"]["version"] = _versions()["spot"] or SPOT_FINAL_VERSION
     ENGINE["spot_book"]["trades_closed"] = spot_stats.get("trades_all")
     ENGINE["spot_book"]["net_eur"] = spot_stats.get("net_all_eur")

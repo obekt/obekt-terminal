@@ -35,7 +35,7 @@ Two pieces, both in this repo:
 
 | | What it does |
 |---|---|
-| **`engine/`** — the trader | **One live book.** `alpaca_stocks.py` (**LIVE**, v14.0-regimegate) polls the **Alpaca News API + Yahoo per-ticker RSS** for fresh headlines on a 60-name liquid US-stock universe (+ SPY/QQQ regime benchmarks; `>3`-symbol roundups, opinion/clickbait/PR/rumor headlines, and 48h duplicate stories filtered pre-LLM), asks a **self-hosted halogen** model for a strict *typed* JSON verdict (`action buy\|no_trade`, confidence, impact, horizon, rationale — catalyst classification only; credit/capex risks rejected; malformed JSON fails closed), and — only if deterministic code gates clear (broad-tape regime `SPY > −1.0%` & `QQQ > −1.25%`, tape confirmation `+0.5%` to `+3.5%`, 1 entry/symbol/day) — buys **fractional shares long-only** and manages the exit itself (**TP/SL computed by code from the symbol's measured 14-session ATR**, SL 0.7–3.0% / TP 1.05–4.5% + trailing protection at 55% of TP + **60s file-locked `manage` exit polling** + 6h time exit + dynamic flat-everything ≤10m before `clock.next_close`). **Risk lives in code, never in the model:** the LLM never sizes a position, never sets a bracket, and never overrides a gate; any model error fails closed to `no_trade`. The retired OKX engines (`okx_perp.py` X-Perps, `okx_jev.py` spot EUR, `okx_mom.py` fade) stay in the tree as honest history and as a library the deck still reads. |
+| **`engine/`** — the trader | **One live book.** `alpaca_stocks.py` (**LIVE**, v14.0-regimegate) polls the **Alpaca News API + Yahoo per-ticker RSS** for fresh headlines on a 60-name liquid US-stock universe (+ SPY/QQQ regime benchmarks; `>3`-symbol roundups, opinion/clickbait/PR/rumor headlines, and 48h duplicate stories filtered pre-LLM), asks a **self-hosted `qwen4-35b-a3b`** model for a strict *typed* JSON verdict (`action buy\|no_trade`, confidence, impact, horizon, rationale — catalyst classification only; credit/capex risks rejected; malformed JSON fails closed), and — only if deterministic code gates clear (broad-tape regime `SPY > −1.0%` & `QQQ > −1.25%`, tape confirmation `+0.5%` to `+3.5%`, 1 entry/symbol/day) — buys **fractional shares long-only** and manages the exit itself (**TP/SL computed by code from the symbol's measured 14-session ATR**, SL 0.7–3.0% / TP 1.05–4.5% + trailing protection at 55% of TP + **60s file-locked `manage` exit polling** + 6h time exit + dynamic flat-everything ≤10m before `clock.next_close`). **Risk lives in code, never in the model:** the LLM never sizes a position, never sets a bracket, and never overrides a gate; any model error fails closed to `no_trade`. The retired OKX engines (`okx_perp.py` X-Perps, `okx_jev.py` spot EUR, `okx_mom.py` fade) stay in the tree as honest history and as a library the deck still reads. |
 | **`terminal/`** — the observation deck | A **modern dark-slate quant dashboard** (pure HTML/CSS/JS, zero framework/build step/CDN) organized into four tabs (**Overview**, **Analytics**, **Engine & Logs**, **History**). It reads the engine's raw logs and renders live equity & positions, cumulative P&L curve, AI desk note, clickable trade ledger with candlestick + headline **decision replay**, exit/daily/hourly/symbol analytics, live-parsed risk gates, selectivity funnel, news wire, and event tape. Stocks-first; the retired crypto books live in the dedicated **History** tab. **Observation-only by design** — the terminal never holds broker keys and has no order controls. |
 
 The thesis, in one line: **a self-hosted typed decision-model chooses, deterministic code enforces risk, a local LLM explains, and a human watches — none of them parse each other's prose.**
@@ -112,7 +112,7 @@ uncapped 0.7–3.0% ATR stops, and a 60s file-locked exit-only poll).
    │              48h story dedupe · 1/sym/day · 60m/240m CD     │
    │ 3. PRE-GATE  regime SPY >−1.0% & QQQ >−1.25% · tape +0.5%   │     before any LLM call
    │              to +3.5% · ask-vs-last ≤2.5% · quote ≤90s      │
-   │ 4. DECIDE    halogen → STRICT JSON: action buy|no_trade,    │  ← self-hosted, $0 marginal
+   │ 4. DECIDE    qwen4-35b-a3b → STRICT JSON: action buy|no_trade,│  ← self-hosted, $0 marginal
    │              conf, impact, horizon (malformed fails closed) │     sees SPY/QQQ regime
    │ 5. VETO      conf ≥0.55 · impact ≠ low · MAX_OPEN 3 slots   │  ← code owns risk
    │ 6. SIZE      min(equity×0.96/3, cash×0.96) · decremented    │
@@ -198,7 +198,7 @@ Read [DISCLAIMER.md](DISCLAIMER.md) first. Then:
   accumulates news and defers exits to the next open. Overnight/weekend **gap risk
   is real** — a stop cannot execute while the market is closed.
 - An **OpenAI-compatible chat endpoint** for the decision model. The default is
-  the operator's self-hosted halogen relay (`chat.obekt.com/v1`, $0 marginal) —
+  the operator's self-hosted `qwen4-35b-a3b` relay (`chat.obekt.com/v1`, $0 marginal) —
   you need your own endpoint + key, or the decision path fails closed to
   `no_trade` (the engine still runs, it just never buys). A **local** model works
   (LM Studio, llama.cpp, vLLM, Ollama's OpenAI shim).
@@ -297,9 +297,9 @@ See [`engine/README.md`](engine/README.md) and [`terminal/README.md`](terminal/R
 A single-page, zero-dependency dark-slate web dashboard — no React, no build step, no CDN. Just `index.html`, `style.css`, `app.js`, `verify.html`, and a `data.js` the generator rebuilds from the engine's raw log.
 
 - **Four focused tabs**:
-  - **Overview** — 5-KPI hero strip · lifetime signed-ledger banner · cumulative realized P&L curve · open positions & latest halogen call + rationale · AI desk note + live session counter · clickable closed trade ledger.
+  - **Overview** — 5-KPI hero strip · lifetime signed-ledger banner · cumulative realized P&L curve · open positions & latest model call + rationale · AI desk note + live session counter · clickable closed trade ledger.
   - **Analytics** — exit-engine breakdown · daily net P&L · P&L by symbol · P&L by entry hour (UTC) · decision scatter (confidence × day-move) · decision economics · model stack & cost architecture.
-  - **Engine & Logs** — all 13 active `v14.0-regimegate` risk gates parsed live from engine source · selectivity funnel · live news catalysts (`stocks_news.json`) · recent halogen model evaluations · scanned 60-name universe · raw live event tape · pipeline architecture.
+  - **Engine & Logs** — all 13 active `v14.0-regimegate` risk gates parsed live from engine source · selectivity funnel · live news catalysts (`stocks_news.json`) · recent model evaluations · scanned 60-name universe · raw live event tape · pipeline architecture.
   - **History** — frozen records for the retired OKX X-Perps (`426` closes, `−$26.68` net) and Spot EUR (`132` trades, `−€21.03`) books, labelled clearly as historical.
 - **Real-time updates**: polls `data.js` every 10s, flashes new tape rows, updates the tab title with live P&L, and ticks a live next-cycle countdown in the sticky top bar.
 - **Click-to-replay dossiers**: every closed trade opens an immutable replay modal (5m candlestick chart with entry/exit & TP/SL lines + typed model vote + exact headline & market context + pre-entry gates + timeline + LLM post-mortem).
@@ -312,9 +312,9 @@ A single-page, zero-dependency dark-slate web dashboard — no React, no build s
 
 The economics panel says it better than we can, but the headline:
 
-- **Decisions:** the halogen decision model is **self-hosted at $0 marginal cost**. A full news call is one headline + summary + price context (a few hundred tokens), at most 8 calls per cycle. Thousands of decisions for the price of the hardware you already run.
+- **Decisions:** the `qwen4-35b-a3b` decision model is **self-hosted at $0 marginal cost**. A full news call is one headline + summary + price context (a few hundred tokens), at most 8 calls per cycle. Thousands of decisions for the price of the hardware you already run.
 - **Desk commentary:** runs on **your local model** (or any cheap endpoint) — effectively free, cached, and optional.
-- **Trading:** stocks are **commission-free**. The only costs are a tiny sell-side **SEC/TAF regulatory fee (~0.003% on closes)** and the **spread**. With fees near zero, the whole game is **signal quality** — fresh, high-impact news the market hasn't priced in — which is exactly why the chase guard exists. (The retired OKX era was the opposite: exchange fees dominated every result. The deck's economics panel splits the legacy paid TypeSafe spend from the self-hosted halogen era so you can see the difference.)
+- **Trading:** stocks are **commission-free**. The only costs are a tiny sell-side **SEC/TAF regulatory fee (~0.003% on closes)** and the **spread**. With fees near zero, the whole game is **signal quality** — fresh, high-impact news the market hasn't priced in — which is exactly why the chase guard exists. (The retired OKX era was the opposite: exchange fees dominated every result. The deck's economics panel splits the legacy paid TypeSafe spend from the self-hosted era so you can see the difference.)
 
 ---
 
@@ -336,7 +336,7 @@ This whole thing is written to be **operated by an AI agent**, not just a human.
 ├── LICENSE                 ← MIT (code) — no warranty, no advice
 ├── docs/screenshots/       ← the images above
 ├── engine/                 ← the autonomous trader
-│   ├── alpaca_stocks.py    ← LIVE: news→halogen→code gates→fractional long→manage
+│   ├── alpaca_stocks.py    ← LIVE: news→qwen4-35b-a3b→code gates→fractional long→manage
 │   ├── stocks_health.py    ← compact JSON health snapshot (watchdog input)
 │   ├── verify_snapshot.py  ← daily signed equity snapshot (GET-only, isolated)
 │   ├── okx_perp.py         ← RETIRED X-Perp execution host + Jev book (history)

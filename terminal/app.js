@@ -35,7 +35,8 @@
   };
 
   let CUR_DATA = null;
-  const LLM_NAME = "halogen-qwen3.8-flash-next";
+  const LLM_NAME = "qwen4-35b-a3b";
+  const decModel = (D) => ((D && D.engine && D.engine.decision_model_name) || (D && D.desk_note && D.desk_note.model) || LLM_NAME);
   let KNOWN_TAPE = new Set();
   let firstRender = true;
   let OPEN_TID = null; // dossier currently open (survives re-renders)
@@ -198,7 +199,7 @@
       Date.parse(p.opened_ts || "") || 0));
     const superseded = newestOpen && noteTs && newestOpen > noteTs;
     if ($("desk-model")) {
-      $("desk-model").textContent = (dn.model || "halogen") + " · " +
+      $("desk-model").textContent = (dn.model || decModel(D)) + " · " +
         (dn.generated ? dn.generated.slice(5, 16).replace("T", " ") + " UTC" : "—") +
         (aMin !== null ? " (" + aMin + "m ago)" : "") +
         (superseded ? " · pre-dates open pos" : "");
@@ -476,7 +477,7 @@
     const rows = isNews ? [
       [f.pair_scans_all, "UNIVERSE SCANS", "every cycle sweeps " + scanN + " " + scanLbl + " · Alpaca News API headlines ≤" + fmt(P.NEWS_WINDOW_MIN, 0) + "m"],
       [f.candidates_all, "FRESH-HEADLINE CANDIDATES", "one per symbol · spread ≤" + fmt(P.MAX_SPREAD_PCT, 2) + "% · quote ≤" + fmt(P.QUOTE_STALE_S, 0) + "s · chase ≤+" + fmt(P.CHASE_CAP_PCT, 1) + "%"],
-      [f.jev_pair_evals_all, "HEADLINES EVALUATED BY THE MODEL", "only pre-gate survivors reach halogen (" + (f.jev_calls || 0) + " calls)"],
+      [f.jev_pair_evals_all, "HEADLINES EVALUATED BY THE MODEL", "only pre-gate survivors reach " + decModel(D) + " (" + (f.jev_calls || 0) + " calls)"],
       [f.buy_picks, "BUY PICKS BY THE MODEL", "typed JSON action=buy — conf floor + impact gate still apply"],
       [f.opens, "POSITIONS OPENED", "conf ≥" + fmt(P.CONF_FLOOR, 2) + " · impact ≥ medium · slot + daily-entry limits cleared"],
     ] : [
@@ -498,7 +499,7 @@
       '<div class="dim" style="margin-top:6px;border-top:1px dotted #241f10;padding-top:5px">' +
       rej.toLocaleString() + " GATE REJECTS · " + (f.depth_rejects || 0) + " DEPTH REJECTS · " + (f.cooldown_skips || 0) +
       " COOLDOWN BLOCKS<br>SAYING NO IS THE JOB: " + (f.opens && f.jev_calls ? Math.round(100 * f.opens / f.jev_calls) : "—") +
-      "% OF MODEL CALLS BECOME TRADES<br>LEGACY JEV SPEND: $" + fmt(f.usd_all, 2) + " (TYPE SAFE ERA, RETIRED 10-25) · HALOGEN: " + (f.halogen_calls_all || 0) + " CALLS SELF-HOSTED, $0 MARGINAL</div>";
+      "% OF MODEL CALLS BECOME TRADES<br>LEGACY JEV SPEND: $" + fmt(f.usd_all, 2) + " (TYPE SAFE ERA, RETIRED 10-25) · SELF-HOSTED: " + (f.halogen_calls_all || 0) + " CALLS, $0 MARGINAL</div>";
   }
 
   /* ---------- decision scatter ---------- */
@@ -550,7 +551,7 @@
         '<text x="' + (xBar + 5).toFixed(0) + '" y="' + (PAD / 2 + 10) + '" fill="#f59e0b" font-size="10" font-family="monospace">Conf ≥ ' + fmt(confBar, 2) + '</text>' +
         '<text x="' + (W - PAD - 4) + '" y="' + (yChase - 4).toFixed(0) + '" fill="#38bdf8" font-size="9.5" text-anchor="end" font-family="monospace">Chase cap +' + fmt(chase, 1) + '%</text>' +
         '<text x="' + (W - PAD - 4) + '" y="' + (yMinDay + 11).toFixed(0) + '" fill="#10b981" font-size="9.5" text-anchor="end" font-family="monospace">Min tape +' + fmt(minDay, 1) + '%</text>' +
-        '<text x="' + (W - PAD) + '" y="' + (H - 8) + '" fill="#7b889c" font-size="9.5" text-anchor="end" font-family="monospace">Halogen Confidence →</text>' +
+        '<text x="' + (W - PAD) + '" y="' + (H - 8) + '" fill="#7b889c" font-size="9.5" text-anchor="end" font-family="monospace">Model Confidence →</text>' +
         '<text x="10" y="' + (PAD / 2 + 8) + '" fill="#7b889c" font-size="9.5" font-family="monospace" transform="rotate(-90 10,' + (PAD / 2 + 8) + ')">Day Move % ↑</text>' +
         dots + "</svg>" + legend +
         '<div class="table-note">Shaded green zone = active v14.0 entry band (conf ≥ ' + fmt(confBar, 2) + ', day move +' + fmt(minDay, 1) + '% to +' + fmt(chase, 1) + '%). Grey dots were rejected by code gates.</div>';
@@ -696,7 +697,7 @@
     html += '<div class="dim" style="margin-bottom:4px">SCAN ' + esc(mmdd_hhmm(scanIso)) +
       " UTC · " + uni.length + " STOCKS · " + (lm.n_fresh_headlines === undefined ? "?" : lm.n_fresh_headlines) +
       " FRESH HEADLINES → " + (lm.n_ranked || 0) + " CANDIDATES → TOP " + sel.length +
-      " TO HALOGEN · CANDIDATES: " + (sel.length ? esc(sel.join(", ")) : "none this scan") + "</div>";
+      " TO " + esc(decModel(D).toUpperCase()) + " · CANDIDATES: " + (sel.length ? esc(sel.join(", ")) : "none this scan") + "</div>";
     // day movers from the latest scan (the engine's own price context)
     const movers = (lm.top || []).concat(lm.bottom || []);
     const seen = {};
@@ -984,12 +985,12 @@
     const staleMin = ageMin(D.news_updated);
     const isMom = ((D.perp || {}).strategy) === "momentum";
     const feedNote = isNews
-      ? "THE LIVE SIGNAL — fresh Alpaca News API headlines (≤" + fmt((D.params || {}).NEWS_WINDOW_MIN, 0) + "m) drive every halogen decision. The engine writes this file each scan."
+      ? "THE LIVE SIGNAL — fresh Alpaca News API headlines (≤" + fmt((D.params || {}).NEWS_WINDOW_MIN, 0) + "m) drive every " + esc(decModel(D)) + " decision. The engine writes this file each scan."
       : !spotRetired(D)
         ? "RIDES WITH EVERY MODEL CALL — 30-MIN GUARD"
         : isMom
           ? "OBSERVER CONTEXT — NOT INJECTED INTO THE LIVE BOOK. The deterministic fade engine decides on 48h returns alone."
-          : "INJECTED INTO THE LIVE MODEL STATE — RSS catalysts refresh on a 30-min guard and ride with every halogen decision.";
+          : "INJECTED INTO THE LIVE MODEL STATE — RSS catalysts refresh on a 30-min guard and ride with every model decision.";
     $("news-age").textContent = D.news_updated ? ("INGESTED " + esc(mmdd_hhmm(D.news_updated)) + " UTC" +
       (staleMin !== null ? " · " + staleMin + "M AGO" : "") +
       (staleMin !== null && staleMin > 45 ? " · ⚠ FEED STALE" : "")) : "";
@@ -1097,7 +1098,7 @@
       }).join("");
       $("hist-body").innerHTML = h.length
         ? ("<table><tr><th>UTC</th><th>VOTE</th><th>CONF</th><th>CONF vs FLOOR " + fmt(cf, 2) + "</th><th>IMPACT</th><th>TOK</th></tr>" + rows + "</table>")
-        : '<div class="dim">NO MODEL CALLS YET — HALOGEN IS ASKED ONLY WHEN A FRESH HEADLINE CLEARS THE DETERMINISTIC PRE-GATES. QUIET TAPE = NO CALLS, BY DESIGN.</div>';
+        : '<div class="dim">NO MODEL CALLS YET — ' + esc(decModel(D).toUpperCase()) + ' IS ASKED ONLY WHEN A FRESH HEADLINE CLEARS THE DETERMINISTIC PRE-GATES. QUIET TAPE = NO CALLS, BY DESIGN.</div>';
       return;
     }
     const mBar = (P.MARGIN_BAR !== undefined ? P.MARGIN_BAR : 0.30);
@@ -1182,8 +1183,9 @@
       '<div class="sc-kind">' + esc(kind) + '</div>' +
       '<div class="sc-lines">' + lines.map(l => '<div>▸ ' + esc(l) + "</div>").join("") + "</div></div>";
     const isNews = ((D.perp || {}).strategy) === "news";
+    const dm = decModel(D);
     $("stack-body").innerHTML =
-      card("DECISION ENGINE", "halogen-qwen3.8-flash-next", "SELF-HOSTED · TYPED JSON · SCHEMA-CHECKED", [
+      card("DECISION ENGINE", dm, "SELF-HOSTED · TYPED JSON · SCHEMA-CHECKED", [
         isNews
           ? "Reads ONE fresh news headline + price context → typed JSON: action buy/no_trade, confidence, impact, horizon, rationale (ATR brackets computed in code)"
           : spotRetired(D)
@@ -1193,15 +1195,15 @@
         (f.jev_calls || 0) + " calls · avg " + (f.avg_input_tok || "?") + " tok in / " + (f.avg_output_tok || "?") + " out",
         "Runs on our own hardware via chat.obekt.com — $0 marginal per decision",
       ], "#29c9eb") +
-      card("DESK + POST-MORTEM LLM", dn.model || "halogen-qwen3.8-flash-next", "GENERATIVE · LOCAL RELAY · CACHE-GATED", [
+      card("DESK + POST-MORTEM LLM", dn.model || dm, "GENERATIVE · LOCAL RELAY · CACHE-GATED", [
         "Writes the desk note you read at the top + one-line trade post-mortems",
         "Sees only facts already in the engine state — never invents numbers",
         "Hash-cached, ≥5-min rate limit, graceful fallback if the relay drops",
         "Runs on YOUR relay — a local model or a cheap hosted endpoint, not a big-cloud API",
       ], "#00e04b") +
       '<div class="dim" style="margin-top:6px;font-size:10px">' + (isNews
-        ? "ONE SELF-HOSTED MODEL, TWO JOBS: HALOGEN <b style='color:var(--cyan)'>DECIDES</b> on fresh stock-news headlines (typed JSON, schema-checked, fails closed) AND <b style='color:var(--green)'>EXPLAINS</b> (desk note + post-mortems). Deterministic code gates own all risk — the LLM never sizes or overrides a gate."
-        : "ONE SELF-HOSTED MODEL, TWO JOBS: HALOGEN <b style='color:var(--cyan)'>DECIDES</b> (typed JSON, schema-checked, auditable) AND <b style='color:var(--green)'>EXPLAINS</b> (desk note + post-mortems). No external decision API — the whole loop runs on our own hardware.") + "</div>";
+        ? "ONE SELF-HOSTED MODEL, TWO JOBS: " + esc(dm.toUpperCase()) + " <b style='color:var(--cyan)'>DECIDES</b> on fresh stock-news headlines (typed JSON, schema-checked, fails closed) AND <b style='color:var(--green)'>EXPLAINS</b> (desk note + post-mortems). Deterministic code gates own all risk — the LLM never sizes or overrides a gate."
+        : "ONE SELF-HOSTED MODEL, TWO JOBS: " + esc(dm.toUpperCase()) + " <b style='color:var(--cyan)'>DECIDES</b> (typed JSON, schema-checked, auditable) AND <b style='color:var(--green)'>EXPLAINS</b> (desk note + post-mortems). No external decision API — the whole loop runs on our own hardware.") + "</div>";
   }
 
   /* ---------- prompt / cost optimization ---------- */
@@ -1220,7 +1222,7 @@
       ? "THE LIVE NEWS PROMPT IS SMALL BY CONSTRUCTION — ONE HEADLINE + SUMMARY + PRICE CONTEXT PER CALL, AT MOST " + (P.MAX_LLM_CALLS || 4) + " CALLS PER CYCLE — SO IT NEEDS NO TRIM LOOP. NOTHING IS CAPPED BECAUSE NOTHING COMES CLOSE."
       : "THE PROMPT IS SMALL BY CONSTRUCTION — AT MOST " + (P.MAX_JEV_PAIRS || 4) + " CONTRACTS WITH A HANDFUL OF NUMBERS EACH, AND NO NEWS/MACRO BLOCKS — SO IT NEEDS NO TRIM LOOP. NOTHING IS CAPPED BECAUSE NOTHING COMES CLOSE.";
     const boundedNote = isNews
-      ? "COST IS BOUNDED BY THE CALL CAP, NOT BY A TRIMMER: THE ENGINE MAKES AT MOST " + (P.MAX_LLM_CALLS || 4) + " HALOGEN CALLS PER CYCLE, EACH ON ONE HEADLINE, SO INPUT SIZE CANNOT GROW WITH THE UNIVERSE."
+      ? "COST IS BOUNDED BY THE CALL CAP, NOT BY A TRIMMER: THE ENGINE MAKES AT MOST " + (P.MAX_LLM_CALLS || 4) + " LLM CALLS PER CYCLE, EACH ON ONE HEADLINE, SO INPUT SIZE CANNOT GROW WITH THE UNIVERSE."
       : "COST IS BOUNDED BY THE CANDIDATE CAP, NOT BY A TRIMMER: THE ENGINE SENDS AT MOST " + (P.MAX_JEV_PAIRS || 4) + " CONTRACTS PER CALL, SO INPUT SIZE CANNOT GROW WITH THE UNIVERSE.";
     const avgIn = f.avg_input_tok || 0;
     const pct = (hasBudget && budget) ? Math.min(100, Math.round(100 * avgIn / budget)) : 0;
@@ -1268,16 +1270,16 @@
       '<div class="eco-grid">' +
       big("LEGACY $ / JEV DECISION", "$" + perDecision.toFixed(6), (legacyCalls || 0) + " TypeSafe-era calls", "g") +
       big("LEGACY $ / TRADE OPENED", "$" + perTrade.toFixed(4), "legacy spend / " + (opens || 0) + " opens", "g") +
-      big("LEGACY MODEL SPEND", "$" + usdAll.toFixed(2), "TypeSafe era · halogen: $0 marginal", "g") +
+      big("LEGACY MODEL SPEND", "$" + usdAll.toFixed(2), "TypeSafe era · self-hosted: $0 marginal", "g") +
       big(isNews ? "REGULATORY FEES PAID" : "EXCHANGE FEES PAID", sym + fees.toFixed(2), isNews ? "sell-side SEC/TAF only · commission-free venue" : "the real cost of scalping", "r") +
       "</div>" +
       '<div class="dim" style="margin-top:7px;font-size:10.5px;line-height:1.5">' +
       (isNews
         ? "STOCKS ARE COMMISSION-FREE — THE ONLY TRADING COSTS ARE A TINY SELL-SIDE SEC/TAF REGULATORY FEE (~0.003% ON CLOSES) AND THE SPREAD. THE RETIRED TYPE SAFE JEV ERA (OKX) SPENT <b style='color:var(--green)'>$" + usdAll.toFixed(2) +
-          "</b> ON DECISIONS; THE LIVE HALOGEN ENGINE IS SELF-HOSTED AT $0 MARGINAL COST. FEES TO DATE: <b style='color:var(--red)'>" + sym + fees.toFixed(2) +
+          "</b> ON DECISIONS; THE LIVE " + esc(decModel(D).toUpperCase()) + " ENGINE IS SELF-HOSTED AT $0 MARGINAL COST. FEES TO DATE: <b style='color:var(--red)'>" + sym + fees.toFixed(2) +
           "</b>. WITH FEES NEAR ZERO, THE WHOLE GAME IS SIGNAL QUALITY: FRESH, HIGH-IMPACT NEWS THAT THE MARKET HASN'T PRICED IN — WHICH IS WHY THE CHASE GUARD EXISTS. THE AI IS FREE; THE EDGE IS THE HARD PART.</div>"
         : "THE WHOLE GAME IS FEES, NOT INFERENCE. THE RETIRED TYPE SAFE JEV ERA SPENT <b style='color:var(--green)'>$" + usdAll.toFixed(2) +
-          "</b> ON DECISIONS; THE LIVE HALOGEN ENGINE IS SELF-HOSTED AT $0 MARGINAL COST. EXCHANGE FEES: <b style='color:var(--red)'>" + sym + fees.toFixed(2) +
+          "</b> ON DECISIONS; THE LIVE " + esc(decModel(D).toUpperCase()) + " ENGINE IS SELF-HOSTED AT $0 MARGINAL COST. EXCHANGE FEES: <b style='color:var(--red)'>" + sym + fees.toFixed(2) +
           "</b>. A SCALPER'S EDGE LIVES OR DIES ON THE FEE LINE — WHICH IS WHY THE ENTRY IS MAKER-FIRST AND THE UNIVERSE IS FILTERED FOR TIGHT SPREADS. THE AI IS FREE; THE MARKET ACCESS IS NOT.</div>");
   }
 
@@ -1306,7 +1308,7 @@
         fmt(p.MIN_DAY_CHG_PCT !== undefined ? p.MIN_DAY_CHG_PCT : 0.5, 1) + "% TO +" + fmt(p.CHASE_CAP_PCT, 1) +
         "% · ASK-vs-LAST ≤" + fmt(p.ASK_VS_LAST_PCT, 2) + "% · QUOTE ≤" + fmt(p.QUOTE_STALE_S, 0) + "S"],
       ["4", "CONTEXT", "ONE HEADLINE + SUMMARY + PRICE CONTEXT + SPY/QQQ MARKET REGIME + EQUITY + LEG BUDGET — THE MODEL SEES EXACTLY THIS"],
-      ["5", "DECIDE", "HALOGEN RETURNS STRICT TYPED JSON: ACTION buy|no_trade · CONFIDENCE · IMPACT · HORIZON · RATIONALE — MALFORMED JSON FAILS CLOSED TO no_trade"],
+      ["5", "DECIDE", decModel(D).toUpperCase() + " RETURNS STRICT TYPED JSON: ACTION buy|no_trade · CONFIDENCE · IMPACT · HORIZON · RATIONALE — MALFORMED JSON FAILS CLOSED TO no_trade"],
       ["6", "VETO", "ENGINE BAR: CONF ≥" + fmt(p.CONF_FLOOR, 2) + " AND IMPACT ≠ LOW · MAX " + fmt(p.MAX_OPEN, 0) +
         " OPEN SLOTS · ATR BRACKETS IN CODE: TP " + fmt(p.TP_MIN, 2) + "–" + fmt(p.TP_MAX, 1) + "%, SL " + fmt(p.SL_MIN, 1) + "–" + fmt(p.SL_MAX, 1) + "%, TP=" +
         fmt(p.TP_SL_RATIO, 1) + "×SL + TRAIL@" + Math.round((p.TRAIL_ARM_FRAC || 0.55) * 100) + "%TP"],
@@ -1326,7 +1328,7 @@
       ["4", "CONTEXT", perps
         ? "PER-CONTRACT FUNDING RATE · 30M/4H/7D MULTI-TIMEFRAME MOMENTUM · SPREAD + RANGE POSITION · BRACKET GEOMETRY"
         : "RSS HEADLINES (30-MIN GUARD) · FEAR&GREED + STREAK · COMMUNITY POLLS · BTC FUNDING · ECON CALENDAR + SURPRISE PRINTS · 30M/4H/7D MULTI-TIMEFRAME"],
-      ["5", "DECIDE", "HALOGEN RETURNS TYPED JSON: " + (perps
+      ["5", "DECIDE", decModel(D).toUpperCase() + " RETURNS TYPED JSON: " + (perps
         ? "P(LONG) AND P(SHORT) PER CONTRACT · RISE- AND FALL-PROBABILITY"
         : "P(BUY) PER PAIR · NOUL RISE-PROBABILITY") + " · CONFIDENCE — SCHEMA-ENFORCED, NO TEXT PARSING, NO HALLUCINATED NUMBERS"],
       ["6", "VETO", "ENGINE BAR: MARGIN ≥" + fmt(p.MARGIN_BAR, 2) + " OR CONF ≥" + fmt(p.CONF_BAR, 2) +
@@ -1347,7 +1349,7 @@
       (f.uptime_h ? Math.round(f.uptime_h) + "H UNATTENDED · " : "") +
       (f.cycles || 0).toLocaleString() + " CYCLES RUN · " + (f.jev_calls || 0) + " MODEL CALLS · " +
       (f.gate_rejects || 0).toLocaleString() + " SETUPS REJECTED BY CODE · $" + fmt(f.usd_all, 2) +
-      " LEGACY DECISION COST (HALOGEN: $0) · EVERY NUMBER ON THIS PAGE CAME FROM THE RAW ENGINE LOG — NOT A BACKTEST, NOT A SIMULATION.</div>";
+      " LEGACY DECISION COST (SELF-HOSTED: $0) · EVERY NUMBER ON THIS PAGE CAME FROM THE RAW ENGINE LOG — NOT A BACKTEST, NOT A SIMULATION.</div>";
   }
 
   /* ---------- tape with new-row flash + session tracking ---------- */
