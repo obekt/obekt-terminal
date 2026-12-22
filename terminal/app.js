@@ -35,7 +35,7 @@
   };
 
   let CUR_DATA = null;
-  const LLM_NAME = "qwen4-35b-a3b";
+  const LLM_NAME = "NemoChonk-Nano-95B-A7B-Preview";
   const decModel = (D) => ((D && D.engine && D.engine.decision_model_name) || (D && D.desk_note && D.desk_note.model) || LLM_NAME);
   let KNOWN_TAPE = new Set();
   let firstRender = true;
@@ -1629,7 +1629,7 @@
     const verdict = '<div class="verdict-lg' + (t.net_eur > 0 ? "" : " block") + '">' +
       (t.net_eur > 0 ? "▲ WINNER " : "▼ LOSER ") + sgnMoney(t.net_eur, sym) + " NET OF FEES · " + sgn(t.upc) +
       "% MOVE · EXIT: " + esc(String(t.reason || "").toUpperCase()) + "</div>" +
-      (d.debrief ? '<div class="decision-line" style="margin:-6px 0 12px">LLM Post-Mortem (' + esc(LLM_NAME) + "): " + esc(d.debrief) + "</div>" : "");
+      (d.debrief ? '<div class="decision-line" style="margin:-6px 0 12px">LLM Post-Mortem (' + esc(decModel(CUR_DATA)) + "): " + esc(d.debrief) + "</div>" : "");
 
     // probability-bar labels: spot emits buy_<base>; the two-way perp book emits
     // long_<base>/short_<base>. Stripping only "buy_" left perp bars reading

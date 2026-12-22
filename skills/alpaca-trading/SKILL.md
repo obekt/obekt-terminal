@@ -86,7 +86,7 @@ stops + 55% TP trail arm, and a 60s file-locked `manage` exit-only timer).
 News signal (Alpaca News API + Yahoo RSS, free) + SPY/QQQ regime benchmarks →
 deterministic pre-gates (`SPY > −1.0%` & `QQQ > −1.25%`, tape confirmation
 `+0.5%` to `+3.5%`, noise/clickbait/roundup/PR/rumor filter, 48h per-symbol
-story dedupe, 1 entry/sym/day) → self-hosted `qwen4-35b-a3b` via chat.obekt.com/v1
+story dedupe, 1 entry/sym/day) → self-hosted `NemoChonk-Nano-95B-A7B-Preview` via chat.obekt.com/v1
 ($0 marginal) returns STRICT TYPED JSON (action/confidence/impact/horizon/rationale
 — catalyst classification ONLY; credit/lease-guarantee/capex risks rejected) →
 deterministic post-gates → fractional market orders → engine-managed exits:

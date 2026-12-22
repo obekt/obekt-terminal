@@ -46,7 +46,7 @@ LIVE_ENGINE = "alpaca_stocks.py"
 # Desk-commentary LLM: ANY OpenAI-compatible chat-completions endpoint works —
 # a local model (llama.cpp / LM Studio / vLLM), or a cheap hosted relay.
 LLM_URL = os.environ.get("TERMINAL_LLM_URL", "http://localhost:1234/v1/chat/completions")
-LLM_MODEL = os.environ.get("TERMINAL_LLM_MODEL", "qwen4-35b-a3b")
+LLM_MODEL = os.environ.get("TERMINAL_LLM_MODEL", "NemoChonk-Nano-95B-A7B-Preview")
 LLM_KEY_ENV = os.environ.get("TERMINAL_LLM_KEY_ENV", "TERMINAL_LLM_API_KEY")
 COMMENTARY_MIN_INTERVAL_S = 300      # never call LLM more often than this
 COMMENTARY_MAX_AGE_S = 900           # force refresh if inputs changed and this old
@@ -1109,7 +1109,7 @@ def build_funnel(events, universe):
             tok_out += u.get("output_tokens") or 0
             # stocks-era calls carry engine="stocks" — they are ALL self-hosted ($0).
             # Without this branch every live call would be miscounted as paid legacy TypeSafe spend.
-            if str(e.get("model") or "").startswith(("halogen", "qwen")) or e.get("engine") == "stocks":
+            if str(e.get("model") or "").lower().startswith(("halogen", "qwen", "nemochonk")) or e.get("engine") == "stocks":
                 halogen_calls += 1
                 if (ts or "").startswith(today):
                     halogen_calls_today += 1
@@ -1379,12 +1379,12 @@ def make_debrief(dossier):
         body = json.dumps({
             "model": LLM_MODEL,
             "messages": [{"role": "user", "content": prompt}],
-            "max_tokens": 300, "temperature": 0.4,
+            "max_tokens": 1024, "temperature": 0.4,
             "reasoning_effort": "none",
         }).encode()
         req = urllib.request.Request(LLM_URL, data=body, headers={
             "Content-Type": "application/json", "Authorization": "Bea" + "rer " + key})
-        with urllib.request.urlopen(req, timeout=25) as r:
+        with urllib.request.urlopen(req, timeout=45) as r:
             resp = json.loads(r.read().decode())
         txt = (resp["choices"][0]["message"].get("content") or "").strip().strip('"').strip("'")
         txt = txt.splitlines()[0].strip() if txt else None
@@ -1925,7 +1925,7 @@ def build_positions(positions_raw, px):
 
 def build_commentary(jev_latest, stats, equity, news, sentiment, trips, positions=None,
                      perp=None, retired=None):
-    """LLM desk note via halogen-qwen3.8-flash-next. Cached + rate-limited.
+    """LLM desk note via self-hosted LiteLLM relay. Cached + rate-limited.
 
     `stats`/`equity`/`trips` describe the LIVE book. `retired` carries the retired
     spot book's OWN frozen stats/equity/trips. They must stay separate: passing the
@@ -2191,7 +2191,7 @@ def build_commentary(jev_latest, stats, equity, news, sentiment, trips, position
         body = json.dumps({
             "model": LLM_MODEL,
             "messages": [{"role": "user", "content": prompt}],
-            "max_tokens": 600, "temperature": 0.4,
+            "max_tokens": 1536, "temperature": 0.4,
             "reasoning_effort": "none",
         }).encode()
         req = urllib.request.Request(LLM_URL, data=body, headers={
