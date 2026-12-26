@@ -1,7 +1,7 @@
 {
- "head_sha256": "85911825b870e99ccb95656a515ed5549eda650c957547b1136f76597bca99f7",
+ "head_sha256": "ba0c1b34ef0a8c40de9945509923931ee1378001cdc3f515d1973ceaffebc8be",
  "note": "anchor of https://trader.obekt.com/chain.jsonl \u2014 verify.py checks the whole chain",
- "seq": 47,
- "sig": "Q+BfGPl+ndLBlPpOUnBgPv02x/Yrl0esqyqrq9TX5INb2UppQ/V0uQebLGkx2DeEUixK5bUc6wSFEKEPQs/EBA==",
- "ts": "2026-12-25T00:03:57.854876+00:00"
+ "seq": 48,
+ "sig": "ClH9Ex9F0UnJ3Zm3+PJ/BfTrki1PhoqIW3M1rtz44lWKagwILXVC4MwGdPjzfZYM3jmfMtZf9UzKZf1r2Ml1Bw==",
+ "ts": "2026-12-26T00:04:29.316014+00:00"
 }
