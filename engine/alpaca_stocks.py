@@ -180,7 +180,7 @@ SELL_REG_FEE_RATE = 0.00003  # SEC+TAF estimate on sells (commission-free venue)
 HEARTBEAT_S = 1800
 
 LLM_URL = os.environ.get("LLM_URL", "https://chat.obekt.com/v1/chat/completions")
-LLM_MODEL = os.environ.get("LLM_MODEL", "NemoChonk-Nano-95B-A7B-Preview")
+LLM_MODEL = os.environ.get("LLM_MODEL", "nemochonk-nano-95b-a7b")
 
 def llm_key():
     k = os.environ.get("LLM_KEY") or os.environ.get("LITELLM_MASTER_KEY")

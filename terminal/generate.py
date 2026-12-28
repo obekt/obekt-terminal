@@ -46,7 +46,7 @@ LIVE_ENGINE = "alpaca_stocks.py"
 # Desk-commentary LLM: ANY OpenAI-compatible chat-completions endpoint works —
 # a local model (llama.cpp / LM Studio / vLLM), or a cheap hosted relay.
 LLM_URL = os.environ.get("TERMINAL_LLM_URL", "http://localhost:1234/v1/chat/completions")
-LLM_MODEL = os.environ.get("TERMINAL_LLM_MODEL", "NemoChonk-Nano-95B-A7B-Preview")
+LLM_MODEL = os.environ.get("TERMINAL_LLM_MODEL", "nemochonk-nano-95b-a7b")
 LLM_KEY_ENV = os.environ.get("TERMINAL_LLM_KEY_ENV", "TERMINAL_LLM_API_KEY")
 COMMENTARY_MIN_INTERVAL_S = 300      # never call LLM more often than this
 COMMENTARY_MAX_AGE_S = 900           # force refresh if inputs changed and this old

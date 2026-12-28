@@ -35,7 +35,7 @@
   };
 
   let CUR_DATA = null;
-  const LLM_NAME = "NemoChonk-Nano-95B-A7B-Preview";
+  const LLM_NAME = "nemochonk-nano-95b-a7b";
   const decModel = (D) => ((D && D.engine && D.engine.decision_model_name) || (D && D.desk_note && D.desk_note.model) || LLM_NAME);
   let KNOWN_TAPE = new Set();
   let firstRender = true;
